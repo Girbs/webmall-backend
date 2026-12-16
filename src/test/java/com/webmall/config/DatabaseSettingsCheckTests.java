@@ -3,6 +3,9 @@ package com.webmall.config;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -96,6 +99,42 @@ class DatabaseSettingsCheckTests {
     void neverPrintsTheValues() {
         assertThatThrownBy(() -> check.postProcessEnvironment(postgres("jdbc:postgresql://:/", "alice", ""), null))
                 .satisfies(error -> assertThat(error.getMessage()).doesNotContain("alice"));
+    }
+
+    @Test
+    void describesTheContainerByNamesOnly() {
+        Map<String, Object> env = new LinkedHashMap<>();
+        env.put("RAILWAY_SERVICE_NAME", "webmall-backend");
+        env.put("RAILWAY_ENVIRONMENT_NAME", "production");
+        env.put("DB_URL ", "jdbc:postgresql://secret-host:5432/x");   // trailing space in the NAME is visible
+        env.put("DB_PASSWORD", "hunter2");
+        env.put("PGHOST", "internal-host");
+        env.put("PORT", "8090");
+        env.put("PATH", "/usr/bin");
+
+        String described = DatabaseSettingsCheck.describeContainer(env);
+
+        assertThat(described)
+                .contains("service='webmall-backend'", "environment='production'")
+                .contains("'DB_PASSWORD'", "'DB_URL '", "'PGHOST'")
+                .contains("other expected variables present: PORT")
+                .doesNotContain("hunter2", "secret-host", "internal-host", "/usr/bin");
+    }
+
+    @Test
+    void describesAContainerWithoutAnyDatabaseVariables() {
+        String described = DatabaseSettingsCheck.describeContainer(Map.of("PATH", "/usr/bin"));
+
+        assertThat(described)
+                .contains("service=unknown", "environment=unknown")
+                .contains("DB*/PG*/DATABASE*/POSTGRES*/JDBC*: none")
+                .contains("other expected variables present: none");
+    }
+
+    @Test
+    void theFailureMessageEndsWithTheContainerDescription() {
+        assertThatThrownBy(() -> check.postProcessEnvironment(postgres("jdbc:postgresql://:/", "u", "p"), null))
+                .hasMessageContaining("This container: service=");
     }
 
     @Test

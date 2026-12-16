@@ -9,7 +9,10 @@ import org.springframework.core.env.PropertySource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Fails the start-up with ONE readable message when the 'postgres' profile has no usable database settings.
@@ -42,8 +45,39 @@ public class DatabaseSettingsCheck implements EnvironmentPostProcessor, Ordered 
         if (!problems.isEmpty()) {
             throw new IllegalStateException("Database configuration is unusable for the 'postgres' profile: "
                     + String.join("; ", problems) + ". Values are never printed here. Set DB_URL, DB_USERNAME and "
-                    + "DB_PASSWORD on the service (see DEPLOYMENT.md, section 2).");
+                    + "DB_PASSWORD on the service (see DEPLOYMENT.md, section 2)."
+                    + describeContainer(environment.getSystemEnvironment()));
         }
+    }
+
+    /**
+     * Names only, never values: tells the operator which service and environment this container belongs to and
+     * which database-like variables actually reached it, so "I set them" can be checked against "they arrived".
+     */
+    static String describeContainer(Map<String, Object> env) {
+        List<String> databaseLike = env.keySet().stream()
+                .filter(name -> {
+                    String upper = name.trim().toUpperCase(Locale.ROOT);
+                    return upper.startsWith("DB") || upper.startsWith("PG") || upper.startsWith("DATABASE")
+                            || upper.startsWith("POSTGRES") || upper.startsWith("JDBC")
+                            || upper.startsWith("SPRING_DATASOURCE");
+                })
+                .sorted()
+                .map(name -> "'" + name + "'")
+                .toList();
+        List<String> expected = Stream.of("PORT", "SPRING_PROFILES_ACTIVE", "SERVER_FORWARD_HEADERS_STRATEGY")
+                .filter(env::containsKey)
+                .toList();
+        return " This container: service=" + label(env.get("RAILWAY_SERVICE_NAME"))
+                + ", environment=" + label(env.get("RAILWAY_ENVIRONMENT_NAME"))
+                + "; variables named like DB*/PG*/DATABASE*/POSTGRES*/JDBC*: "
+                + (databaseLike.isEmpty() ? "none" : String.join(", ", databaseLike))
+                + "; other expected variables present: " + (expected.isEmpty() ? "none" : String.join(", ", expected))
+                + ".";
+    }
+
+    private static String label(Object value) {
+        return value == null ? "unknown" : "'" + value + "'";
     }
 
     /** Describes what is wrong with a value that resolved to text; null when the URL is usable. */
