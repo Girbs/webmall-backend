@@ -64,6 +64,37 @@ if you name it differently, change the references below.
 
 Do **not** set `DATABASE_URL` / `DATABASE_PUBLIC_URL`: they are `postgresql://` URLs, which JDBC cannot use.
 
+**Fastest way to enter the variables: Raw Editor** (Variables tab, `{ } Raw Editor`). Paste this whole block, check
+that no value is empty, then click Deploy. The `${{ }}` references are resolved by Railway; they must stay literal:
+
+```
+SPRING_PROFILES_ACTIVE=postgres
+PORT=8090
+SERVER_FORWARD_HEADERS_STRATEGY=framework
+DB_URL=jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}
+DB_USERNAME=${{Postgres.PGUSER}}
+DB_PASSWORD=${{Postgres.PGPASSWORD}}
+```
+
+**If the Postgres service has no Variables tab** (newer Railway UI): username and password are under
+Postgres → Settings → Connection, but host, port and database name are not shown. Read them in Postgres → Console:
+
+```
+echo "$PGHOST $PGPORT $PGDATABASE"
+psql -c "SELECT datname, pg_size_pretty(pg_database_size(datname)) FROM pg_database WHERE NOT datistemplate;"
+psql -d "$PGDATABASE" -c '\dt'
+```
+
+A fresh Railway Postgres lists `postgres` and `railway` at about 7.7 MB each (empty) and `\dt` prints "Did not find any
+relations". In that case the literal values are `DB_URL=jdbc:postgresql://postgres.railway.internal:5432/railway`,
+`DB_USERNAME=postgres`, and `DB_PASSWORD` copied with the copy icon (then **Seal** it). Use a reference such as
+`${{Postgres.PGPASSWORD}}` only if the `${{` autocomplete in the backend's Variables tab offers it.
+
+Replace `Postgres` with the database service's exact name. After saving, a correct reference is displayed as
+`${{Postgres.PGUSER}}` (or its resolved value when you reveal it), **never** as `<empty string>`.
+Also delete `WEBMALL_CORS_ALLOWED_ORIGINS=http://localhost:3001` if you added it: it is only a local default and is not
+needed behind the portal's proxy.
+
 ## 3. Merchant Portal service (`webmall-merchant-portal`)
 
 **Settings tab**
@@ -145,7 +176,7 @@ Static serving (all in `nginx/default.conf.template`, rendered at start-up from 
 | `npm test` / `npm run build` with `CI=true` (portal) | 13 suites / 121 tests pass; build compiles without warnings |
 | Backend image build (multi-stage, tests run inside) | OK, 471 MB, non-root user, JRE only |
 | Portal image build | OK, 82 MB, unprivileged nginx |
-| Backend on a throw-away Postgres 17 container | Flyway applied V1..V11, started in about 3.4 s, container `healthy` |
+| Backend on throw-away Postgres 17 and 18 containers (Railway runs `postgres-ssl:18`) | Flyway applied V1..V11, started in about 3.3 s, container `healthy` |
 | Restart on the migrated database | `Schema "public" is up to date. No migration necessary.` |
 | Missing `DB_*` variables | start-up fails; no silent fallback to localhost, H2 or a default password |
 | Portal `PORT=4567` / `8081` | nginx listens on it (IPv4 + IPv6), container `healthy` |
@@ -190,7 +221,10 @@ Options (decision needed from you; none was applied):
 | Build: cache mount id must be prefixed `s/<service id>` | A cache mount was added to a Dockerfile. Railway requires `--mount=type=cache,id=s/<service id>-<path>,target=<path>`; the Dockerfiles intentionally have none |
 | Build killed / `Killed` during Maven | Out of build memory. Set `SKIP_TESTS=true` on the backend service (CI already runs the tests) |
 | Backend: `claims to not accept jdbcUrl, ${DB_URL}` | `DB_URL` is missing on the service, or the reference is mistyped |
-| Backend: `UnknownHostException ... railway.internal` / connection refused | Private networking works only at runtime; check the `Postgres` service name in `${{...}}` and that both services are in the same environment |
+| Backend: `Database configuration is unusable for the 'postgres' profile: DB_URL has no host...; DB_USERNAME is empty; ...` | The start-up check names what is wrong (values are never printed). The Railway references resolved to nothing, so the variables on the service are empty or plain text. Re-enter them with the Raw Editor block in section 2, confirm none shows `<empty string>`, then Deploy |
+| Backend: `claims to not accept jdbcUrl, jdbc:postgresql://:/` (older images, many `JDBC URL invalid port number` warnings) | Same cause as the row above, reported less clearly |
+| Backend: `UnknownHostException` for the database's `.railway.internal` host (Flyway retries once a second, then "The connection attempt failed", SQL state 08001) | The `DB_URL` is well formed, but the backend container cannot resolve the database's private name. The cause is **not established**; tell the cases apart in this order. (1) In Postgres → Console run `getent hosts "$PGHOST"`. An address means the name exists, so the problem is on the backend side (step 2). No output means the database's own private DNS entry is missing: redeploy the Postgres service and repeat. (2) The backend and the database must be in the same Railway project **and** the same environment (environment selector at the top of the canvas); private names do not cross either boundary. (3) The host in `DB_URL` must equal `$PGHOST` exactly. (4) Still failing: send Railway support the error and both service names. Last resort only: enable Public Access on the database, use its proxy host and port with `?sslmode=require`, and remove it once private networking works (egress is billed and the database port is reachable from the internet) |
+| Backend: connection refused to the database host | The name resolves but nothing answers: the database is stopped or crashed, or the port in `DB_URL` is not the database's `PGPORT` |
 | Backend: `password authentication failed` | `DB_USERNAME` / `DB_PASSWORD` do not reference the Postgres service, or the password was regenerated; redeploy |
 | Backend: Flyway `relation "merchant" already exists` | The target database holds unrelated tables with these names. Use a new database/schema. Nothing is dropped |
 | Healthcheck "service unavailable" | Backend path must be `/actuator/health` and the app listens on `PORT`; portal path is `/nginx-health` |
