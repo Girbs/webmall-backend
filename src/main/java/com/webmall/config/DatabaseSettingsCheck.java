@@ -23,6 +23,14 @@ public class DatabaseSettingsCheck implements EnvironmentPostProcessor, Ordered 
 
     private static final Pattern JDBC_POSTGRES_URL = Pattern.compile("^jdbc:postgresql://[^/:?\\s]+(:\\d+)?/[^/?\\s]+.*$");
 
+    /** Another variable's name, or whitespace next to '=': the signature of several lines pasted into one value. */
+    private static final Pattern PASTED_ASSIGNMENTS = Pattern.compile("\\bDB_(URL|USERNAME|PASSWORD)\\b|\\s=|=\\s");
+
+    private static final String PASTED_MESSAGE = "contains other variable names or spaces around '=': several "
+            + "variables were pasted into one value. A value must hold only its own text (for DB_URL only the "
+            + "jdbc:postgresql://... string); put DB_URL, DB_USERNAME and DB_PASSWORD in separate variables, one "
+            + "NAME=value per line in the Raw Editor, with no spaces around '='";
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         if (!environment.acceptsProfiles(Profiles.of("postgres"))) {
@@ -91,6 +99,9 @@ public class DatabaseSettingsCheck implements EnvironmentPostProcessor, Ordered 
             return "starts with postgresql:// but JDBC needs jdbc:postgresql://<host>:<port>/<database> "
                     + "(that is the DATABASE_URL format, which the driver cannot read)";
         }
+        if (value.chars().anyMatch(Character::isWhitespace) && PASTED_ASSIGNMENTS.matcher(value).find()) {
+            return PASTED_MESSAGE;
+        }
         if (value.startsWith("\"") || value.startsWith("'") || value.endsWith("\"") || value.endsWith("'")
                 || value.chars().anyMatch(Character::isWhitespace)) {
             return "is wrapped in quotes or contains spaces; enter the value without quotes or spaces";
@@ -122,6 +133,9 @@ public class DatabaseSettingsCheck implements EnvironmentPostProcessor, Ordered 
         }
         if (raw.isBlank()) {
             return "is set but empty";
+        }
+        if (raw.chars().anyMatch(Character::isWhitespace) && PASTED_ASSIGNMENTS.matcher(raw).find()) {
+            return PASTED_MESSAGE;
         }
         if (raw.contains("${")) {
             return "contains an unresolved ${...} reference (Railway did not substitute it: "

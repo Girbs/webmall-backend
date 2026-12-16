@@ -83,15 +83,40 @@ class DatabaseSettingsCheckTests {
     }
 
     @Test
+    void recognisesSeveralVariablesPastedIntoTheUrlValue() {
+        String pasted = "jdbc:postgresql://h.example:5432/railway DB_USERNAME = hunter-user DB_PASSWORD = hunter2";
+        assertThatThrownBy(() -> check.postProcessEnvironment(postgres(pasted, "u", "p"), null))
+                .hasMessageContaining("DB_URL contains other variable names or spaces around '='")
+                .satisfies(error -> assertThat(error.getMessage()).doesNotContain("hunter2").doesNotContain("hunter-user"));
+    }
+
+    @Test
+    void recognisesYourExactPastedLineEvenWhenItHoldsRailwayReferences() {
+        MockEnvironment env = postgres("${DB_URL}", "u", "p");
+        env.setProperty("DB_URL", "DB_URL = jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}"
+                + " DB_USERNAME = ${{Postgres.PGUSER}} DB_PASSWORD = ${{Postgres.PGPASSWORD}}");
+        assertThatThrownBy(() -> check.postProcessEnvironment(env, null))
+                .hasMessageContaining("DB_URL contains other variable names or spaces around '='")
+                .satisfies(error -> assertThat(error.getMessage()).doesNotContain("PGPASSWORD}}"));
+    }
+
+    @Test
+    void aTrailingSpaceAloneIsStillReportedAsSpaces() {
+        assertThatThrownBy(() -> check.postProcessEnvironment(
+                postgres("jdbc:postgresql://h.example:5432/railway?sslmode=require ", "u", "p"), null))
+                .hasMessageContaining("DB_URL is wrapped in quotes or contains spaces");
+    }
+
+    @Test
     void rejectsAnotherDatabaseKind() {
         assertThatThrownBy(() -> check.postProcessEnvironment(postgres("jdbc:mysql://db:3306/x", "u", "p"), null))
                 .hasMessageContaining("DB_URL does not start with jdbc:postgresql://");
     }
 
     @Test
-    void acceptsAPublicProxyUrlWithSslMode() {
+    void acceptsAPublicHostUrlWithSslMode() {
         assertThatCode(() -> check.postProcessEnvironment(
-                postgres("jdbc:postgresql://yamanote.proxy.rlwy.net:26826/railway?sslmode=require", "u", "p"), null))
+                postgres("jdbc:postgresql://db.example.com:5432/webmall?sslmode=require", "u", "p"), null))
                 .doesNotThrowAnyException();
     }
 
