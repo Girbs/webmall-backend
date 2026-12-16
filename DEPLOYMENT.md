@@ -31,7 +31,9 @@ Browser ──HTTPS──▶ Merchant Portal (nginx, public domain)
 
 Both repositories are standalone, so no monorepo root directory or watch paths are needed. The service **names**
 matter: they become the private DNS names (`<name>.railway.internal`). The examples use `webmall-backend`;
-if you name it differently, change the references below.
+if you name it differently, change the references below. The backend and the portal must be in the **same
+Railway project and the same environment**: private names resolve only inside one project environment, and a
+service in another one gets `NXDOMAIN` (the portal then answers 502).
 
 ## 2. Backend service (`webmall-backend`)
 
@@ -227,11 +229,12 @@ Options (decision needed from you; none was applied):
 | Backend: `UnknownHostException` for the database host | The host in `DB_URL` does not resolve from Railway: typo, or a provider host that is private-only. Copy it again from the provider and test it from your own machine (`nslookup <host>`) |
 | Backend: `Connection timed out` / `connection refused` | The name resolves but nothing answers: wrong port, database paused or stopped (some providers sleep free databases), or the provider's IP allow-list blocks Railway. Allow all addresses (or use a static outbound IP) and retry |
 | Backend: `password authentication failed` | `DB_USERNAME` / `DB_PASSWORD` are wrong: copy them again from the provider (composite user names such as `user.project` are common), enter them without quotes or trailing spaces, and Deploy |
-| Backend: `The server does not support SSL` | The database does not offer TLS: ask the provider to enable it, or, only on a private network you trust, remove `?sslmode=require` |
+| Backend: `The server does not support SSL` | The database does not offer TLS, so `?sslmode=require` can never connect. Best fix: enable TLS at the provider (or `ssl = on` on a self-hosted server). Temporary unblock only: use `?sslmode=prefer` (or drop `sslmode`): the driver tries TLS and falls back to plain text, which exposes the data, and with some server auth settings the password, to anyone on the network path, and a network attacker can force the fallback. Do not keep it for real data |
+| Backend log says `Tomcat initialized with port 8080` | `PORT` on the service is 8080 (set there, or supplied by the platform), not 8090. Set `PORT=8090` explicitly. Otherwise the portal's `BACKEND_UPSTREAM` (port 8090) points at a port nothing listens on. Without any `PORT` the backend listens on 8090 |
 | Backend: Flyway fails on `prepared statement`, `advisory lock` or `SET` errors | A transaction-mode pooler (PgBouncer, a `-pooler` host, a port such as 6543) is in front. Use the provider's **direct** connection |
 | Backend: Flyway `relation "merchant" already exists` | The target database holds unrelated tables with these names. Use a new database/schema. Nothing is dropped |
 | Healthcheck "service unavailable" | Backend path must be `/actuator/health` and the app listens on `PORT`; portal path is `/nginx-health` |
-| Portal shows 502 on API calls | `BACKEND_UPSTREAM` wrong: it must be `host:port`, no `http://`, port equal to the backend's `PORT` (8090) |
+| Portal shows 502 on API calls | Read the portal's newest `[error]` line (or run the checks in its shell). `Connection refused`: the port in `BACKEND_UPSTREAM` is not the backend's `PORT` (8090). `could not be resolved (3: Host not found)`, or `nslookup <backend>.railway.internal` answers `NXDOMAIN` in the portal shell while `getent hosts "$RAILWAY_PRIVATE_DOMAIN"` works there: the portal's private DNS does not know the backend. Private names resolve only inside one project **and** one environment, so compare `RAILWAY_PROJECT_NAME` and `RAILWAY_ENVIRONMENT_NAME` (`env \| grep ^RAILWAY_`) in both shells; they must be identical. A different project cannot be reached privately: create the service again in the right project. Also check that `<backend>` is the backend's exact service name. A **500** (not 502) means `BACKEND_UPSTREAM` itself is malformed: empty host, quotes, or a pasted `${{...}}` |
 | `Invalid CORS request` (403) on POST/PUT | The browser sent an `Origin` the backend does not allow. Use the same-origin proxy (leave `REACT_APP_API_BASE_URL` unset) or add the portal origin to `WEBMALL_CORS_ALLOWED_ORIGINS` |
 | Page refresh gives 404 | Not possible with this image (SPA fallback); a different service or a stale deploy is serving the domain |
 | Portal says "No signed-in merchant user" | Expected without authentication, see section 9 |
