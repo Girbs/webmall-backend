@@ -46,6 +46,53 @@ class DatabaseSettingsCheckTests {
     }
 
     @Test
+    void saysWhenTheVariableExistsButIsEmpty() {
+        MockEnvironment env = postgres("${DB_URL}", "u", "p");
+        env.setProperty("DB_URL", "");
+        assertThatThrownBy(() -> check.postProcessEnvironment(env, null))
+                .hasMessageContaining("DB_URL is empty");
+    }
+
+    @Test
+    void saysWhenARailwayReferenceWasNotSubstituted() {
+        MockEnvironment env = postgres("${DB_URL}", "u", "p");
+        env.setProperty("DB_URL", "jdbc:postgresql://${{Postgress.PGHOST}}:5432/railway");
+        assertThatThrownBy(() -> check.postProcessEnvironment(env, null))
+                .hasMessageContaining("DB_URL contains an unresolved ${...} reference");
+    }
+
+    @Test
+    void explainsTheDatabaseUrlFormatWithoutLeakingItsCredentials() {
+        assertThatThrownBy(() -> check.postProcessEnvironment(
+                postgres("postgresql://alice:secretpw@db.example:5432/railway", "u", "p"), null))
+                .hasMessageContaining("DB_URL starts with postgresql:// but JDBC needs jdbc:postgresql://")
+                .satisfies(error -> assertThat(error.getMessage()).doesNotContain("secretpw").doesNotContain("alice"));
+    }
+
+    @Test
+    void rejectsAValueWrappedInQuotesOrSpaces() {
+        assertThatThrownBy(() -> check.postProcessEnvironment(
+                postgres("\"jdbc:postgresql://db.example:5432/railway\"", "u", "p"), null))
+                .hasMessageContaining("DB_URL is wrapped in quotes or contains spaces");
+        assertThatThrownBy(() -> check.postProcessEnvironment(
+                postgres("jdbc:postgresql://db.example:5432/railway ", "u", "p"), null))
+                .hasMessageContaining("DB_URL is wrapped in quotes or contains spaces");
+    }
+
+    @Test
+    void rejectsAnotherDatabaseKind() {
+        assertThatThrownBy(() -> check.postProcessEnvironment(postgres("jdbc:mysql://db:3306/x", "u", "p"), null))
+                .hasMessageContaining("DB_URL does not start with jdbc:postgresql://");
+    }
+
+    @Test
+    void acceptsAPublicProxyUrlWithSslMode() {
+        assertThatCode(() -> check.postProcessEnvironment(
+                postgres("jdbc:postgresql://yamanote.proxy.rlwy.net:26826/railway?sslmode=require", "u", "p"), null))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     void neverPrintsTheValues() {
         assertThatThrownBy(() -> check.postProcessEnvironment(postgres("jdbc:postgresql://:/", "alice", ""), null))
                 .satisfies(error -> assertThat(error.getMessage()).doesNotContain("alice"));

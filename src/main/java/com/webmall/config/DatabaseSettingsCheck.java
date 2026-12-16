@@ -5,6 +5,7 @@ import org.springframework.boot.env.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Profiles;
+import org.springframework.core.env.PropertySource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,23 +29,71 @@ public class DatabaseSettingsCheck implements EnvironmentPostProcessor, Ordered 
 
         String url = read(environment, "spring.datasource.url");
         if (url == null) {
-            problems.add("DB_URL is not set");
-        } else if (!JDBC_POSTGRES_URL.matcher(url.trim()).matches()) {
-            problems.add("DB_URL has no host, port or database name (it must look like "
-                    + "jdbc:postgresql://<host>:<port>/<database>)");
+            problems.add("DB_URL " + explainUnresolved(raw(environment, "DB_URL")));
+        } else {
+            String urlProblem = explainUrl(url);
+            if (urlProblem != null) {
+                problems.add("DB_URL " + urlProblem);
+            }
         }
-        if (isBlank(read(environment, "spring.datasource.username"))) {
-            problems.add("DB_USERNAME is empty");
-        }
-        if (isBlank(read(environment, "spring.datasource.password"))) {
-            problems.add("DB_PASSWORD is empty");
-        }
+        checkText(environment, "DB_USERNAME", "spring.datasource.username", problems);
+        checkText(environment, "DB_PASSWORD", "spring.datasource.password", problems);
+
         if (!problems.isEmpty()) {
             throw new IllegalStateException("Database configuration is unusable for the 'postgres' profile: "
-                    + String.join("; ", problems) + ". On Railway these must be references to the database service "
-                    + "(for example ${{Postgres.PGHOST}}); an empty value means the reference did not resolve. "
-                    + "See DEPLOYMENT.md, section 2.");
+                    + String.join("; ", problems) + ". Values are never printed here. Set DB_URL, DB_USERNAME and "
+                    + "DB_PASSWORD on the service (see DEPLOYMENT.md, section 2).");
         }
+    }
+
+    /** Describes what is wrong with a value that resolved to text; null when the URL is usable. */
+    private static String explainUrl(String url) {
+        // Deliberately not trimmed: the driver receives the value exactly as stored, so a stray space is a real fault.
+        String value = url;
+        if (value.isBlank()) {
+            return "is empty";
+        }
+        if (value.startsWith("postgresql://") || value.startsWith("postgres://")) {
+            return "starts with postgresql:// but JDBC needs jdbc:postgresql://<host>:<port>/<database> "
+                    + "(that is the DATABASE_URL format, which the driver cannot read)";
+        }
+        if (value.startsWith("\"") || value.startsWith("'") || value.endsWith("\"") || value.endsWith("'")
+                || value.chars().anyMatch(Character::isWhitespace)) {
+            return "is wrapped in quotes or contains spaces; enter the value without quotes or spaces";
+        }
+        if (!value.startsWith("jdbc:postgresql://")) {
+            return "does not start with jdbc:postgresql://";
+        }
+        if (!JDBC_POSTGRES_URL.matcher(value).matches()) {
+            return "has no host, port or database name (it must look like "
+                    + "jdbc:postgresql://<host>:<port>/<database>)";
+        }
+        return null;
+    }
+
+    private static void checkText(ConfigurableEnvironment environment, String envName, String key,
+                                  List<String> problems) {
+        String value = read(environment, key);
+        if (value == null) {
+            problems.add(envName + " " + explainUnresolved(raw(environment, envName)));
+        } else if (value.isBlank()) {
+            problems.add(envName + " is empty");
+        }
+    }
+
+    /** Explains why a ${ENV} placeholder could not be resolved, using only the shape of the raw value. */
+    private static String explainUnresolved(String raw) {
+        if (raw == null) {
+            return "is not set";
+        }
+        if (raw.isBlank()) {
+            return "is set but empty";
+        }
+        if (raw.contains("${")) {
+            return "contains an unresolved ${...} reference (Railway did not substitute it: "
+                    + "check the service and variable names inside the braces, or type the plain value instead)";
+        }
+        return "could not be resolved";
     }
 
     private static String read(ConfigurableEnvironment environment, String key) {
@@ -55,8 +104,15 @@ public class DatabaseSettingsCheck implements EnvironmentPostProcessor, Ordered 
         }
     }
 
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
+    /** The unresolved value of a property, taken from the first source that defines it. */
+    private static String raw(ConfigurableEnvironment environment, String name) {
+        for (PropertySource<?> source : environment.getPropertySources()) {
+            Object value = source.getProperty(name);
+            if (value != null) {
+                return value.toString();
+            }
+        }
+        return null;
     }
 
     /** Run after the configuration files (and so the active profiles) have been loaded. */
