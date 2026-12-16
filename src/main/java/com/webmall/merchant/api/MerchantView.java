@@ -1,0 +1,19 @@
+package com.webmall.merchant.api;
+
+import com.webmall.merchant.domain.BusinessCategory;
+import com.webmall.merchant.domain.MerchantStatus;
+import com.webmall.merchant.domain.MerchantType;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+/** Read model of a merchant, shared with the portal and with other modules (read-only facts). */
+public record MerchantView(Long id, String legalName, String displayName, MerchantType merchantType,
+                           BusinessCategory businessCategory, String registrationNumber, String taxId,
+                           String email, String phone, String website, String country, String currency,
+                           String timezone, boolean pricesIncludeTax, BigDecimal defaultTaxRate,
+                           boolean sellsOnline, boolean sellsInStore, boolean offersServices,
+                           String storefrontSlug, boolean storefrontPublished, String tagline,
+                           String description, String logoUrl, String brandColor, MerchantStatus status,
+                           Instant createdAt, Instant updatedAt, Long version) {
+}

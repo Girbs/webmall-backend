@@ -1,0 +1,38 @@
+# Build output and tooling caches
+target/
+.mvn/
+mvnw
+mvnw.cmd
+
+# Version control / CI
+.git
+.gitignore
+.gitattributes
+.github/
+
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+.classpath
+.project
+.settings/
+.DS_Store
+Thumbs.db
+
+# Local configuration and secrets must never be baked into an image
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# Logs and docs
+*.log
+*.md
+HELP.md
+
+# Docker files themselves
+Dockerfile
+.dockerignore
+docker-compose*.yml
