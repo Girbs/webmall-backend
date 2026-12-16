@@ -36,3 +36,6 @@ HELP.md
 Dockerfile
 .dockerignore
 docker-compose*.yml
+
+# Documentation
+docs/

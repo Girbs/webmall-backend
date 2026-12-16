@@ -73,19 +73,27 @@ has the full command to start it again.
 
 ## Database
 
-* **Default:** in-memory H2, zero setup. Data is lost when the app stops.
-* **PostgreSQL:** create an empty database (default name `webmall`), then start with the `postgres` profile:
+* **Default (no profile):** the `dev` profile with in-memory H2, mock sign-in and demo data. Zero setup; data is lost
+  when the app stops.
+* **PostgreSQL:** create an empty database, then start with the `postgres` profile and **all three** connection
+  variables. There are no defaults (no localhost, no password), so a missing variable stops the start-up:
 
   ```bash
-  ./mvnw spring-boot:run -Dspring-boot.run.profiles=postgres
-  # or: java -jar target/webmall-0.0.1-SNAPSHOT.jar --spring.profiles.active=postgres
+  export DB_URL=jdbc:postgresql://localhost:5432/webmall DB_USERNAME=<user> DB_PASSWORD=<password>
+  ./mvnw spring-boot:run -Dspring-boot.run.profiles=postgres,dev   # dev adds mock sign-in + demo data
   ```
 
-  Defaults can be overridden with the environment variables `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`
-  (defaults: `jdbc:postgresql://localhost:5432/webmall`, `postgres`, `admin`).
+  `.env.example` lists every variable. Flyway applies `db/migration` on start-up (additive; it never drops data).
+* **Docker image:** runs the `postgres` profile and never falls back to H2 or `dev`. Deploying to Railway:
+  see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Health
+
+`GET /actuator/health` (database included, no details) is the container / platform health check;
+`GET /webmall/api/v1/health` is the lightweight check used by the front end. No other actuator endpoint is exposed.
 
 ## CORS
 
-Browser calls from `http://localhost:3000` are allowed. Change `webmall.cors.allowed-origins` in
-`src/main/resources/application.properties` (comma separated) for other origins.
+Allowed origins come from `WEBMALL_CORS_ALLOWED_ORIGINS` (comma separated; default `http://localhost:3000,http://localhost:3001`).
+Not needed when the Merchant Portal proxies `/webmall/api/` itself (same origin), which is the Railway setup.
 # webmall-backend

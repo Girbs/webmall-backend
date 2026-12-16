@@ -31,3 +31,18 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Local configuration and secrets (only the .env.example template is tracked) ###
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+### OS ###
+.DS_Store
+Thumbs.db
+
+### Logs ###
+*.log
