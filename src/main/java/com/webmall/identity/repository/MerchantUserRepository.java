@@ -18,5 +18,10 @@ public interface MerchantUserRepository extends JpaRepository<MerchantUser, Long
 
     boolean existsByEmailIgnoreCase(String email);
 
+    Optional<MerchantUser> findByAccessToken(String accessToken);
+
+    /** The oldest active user of the given role: the owner created at registration. */
+    Optional<MerchantUser> findFirstByMerchantIdAndRoleOrderByIdAsc(Long merchantId, Role role);
+
     long countByMerchantIdAndRoleAndActiveTrue(Long merchantId, Role role);
 }
