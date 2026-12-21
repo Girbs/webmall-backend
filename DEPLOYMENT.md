@@ -61,7 +61,7 @@ service in another one gets `NXDOMAIN` (the portal then answers 502).
 | `PORT` | `8090` | Railway injects its own `PORT` if you omit it; fixing it makes the portal's `BACKEND_UPSTREAM` predictable |
 | `SERVER_FORWARD_HEADERS_STRATEGY` | `framework` | Spring honours `X-Forwarded-*` from the portal's nginx |
 | `WEBMALL_CORS_ALLOWED_ORIGINS` | optional | Only if a browser calls the backend directly (not the Railway setup) |
-| `MERCHANT_PORTAL_BASE_URL` | the portal's **public** HTTPS URL, e.g. `https://webmall-marchand-develop.up.railway.app` | Used to build the partner access link `{base}/access/{token}` returned to Salesforce. Never a `*.railway.internal` address (the start-up refuses it). Change only this variable when the official domain exists |
+| `MERCHANT_PORTAL_BASE_URL` | the portal's **public** HTTPS URL, e.g. `https://webmall-marchand-production.up.railway.app` | Used to build the partner access link `{base}/access/{token}` returned to Salesforce. Never a `*.railway.internal` address (the start-up refuses it). Change only this variable when the official domain exists |
 | `WEBMALL_ACCESS_LINK_ENABLED` | optional, default `true` | `false` switches the temporary permanent access links off (section 9) |
 | `SKIP_TESTS` | optional `true` | Skips the tests inside the Docker build (CI already ran them) if the Railway builder runs short of memory |
 | `JAVA_OPTS` | optional | Default `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` |
