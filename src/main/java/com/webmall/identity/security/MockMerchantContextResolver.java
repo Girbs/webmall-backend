@@ -7,6 +7,7 @@ import com.webmall.shared.security.MerchantContextResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,7 @@ import java.util.Optional;
  * demo role switching) - it is never a merchant id supplied by an untrusted client.
  */
 @Component
+@Order(2)
 @ConditionalOnProperty(name = "webmall.security.mock-auth.enabled", havingValue = "true")
 public class MockMerchantContextResolver implements MerchantContextResolver {
 

@@ -1,5 +1,6 @@
 package com.webmall.merchant.web;
 
+import com.webmall.merchant.api.MerchantRegistrationView;
 import com.webmall.merchant.api.MerchantView;
 import com.webmall.merchant.api.RegisterMerchantRequest;
 import com.webmall.merchant.api.UpdateMerchantRequest;
@@ -18,10 +19,10 @@ public class MerchantController {
         this.service = service;
     }
 
-    /** Public onboarding: creates the merchant, its default branch and its owner account. */
+    /** Public onboarding: creates the merchant, its default branch and its owner account (idempotent, see service). */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public MerchantView register(@Valid @RequestBody RegisterMerchantRequest request) {
+    public MerchantRegistrationView register(@Valid @RequestBody RegisterMerchantRequest request) {
         return service.register(request);
     }
 

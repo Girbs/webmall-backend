@@ -41,6 +41,13 @@ public class MerchantUser extends AuditableEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    /**
+     * TEMPORARY permanent access link token (random UUID v4), never exposed by any view or log.
+     * Experimentation phase only; it is replaced by real authentication later.
+     */
+    @Column(name = "access_token", length = 36, unique = true)
+    private String accessToken;
+
     /** Locations a MANAGER/STAFF user is assigned to (owners implicitly have all). */
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "identity_user_location", joinColumns = @JoinColumn(name = "user_id"))

@@ -8,4 +8,8 @@ public class UnauthenticatedException extends WebmallException {
     public UnauthenticatedException() {
         super("Authentication is required");
     }
+
+    public UnauthenticatedException(String message) {
+        super(message);
+    }
 }

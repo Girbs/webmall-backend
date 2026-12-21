@@ -13,7 +13,7 @@ import com.webmall.location.api.LocationRequest;
 import com.webmall.location.api.LocationView;
 import com.webmall.location.domain.LocationType;
 import com.webmall.location.service.LocationService;
-import com.webmall.merchant.api.MerchantView;
+import com.webmall.merchant.api.MerchantRegistrationView;
 import com.webmall.merchant.api.RegisterMerchantRequest;
 import com.webmall.merchant.domain.BusinessCategory;
 import com.webmall.merchant.domain.MerchantType;
@@ -78,12 +78,12 @@ public class DevSeedData implements ApplicationRunner {
 
     /** A multi-location enterprise selling online and in store, with a manager and a staff member. */
     private void seedEnterprise() {
-        MerchantView merchant = merchantService.register(new RegisterMerchantRequest(
+        MerchantRegistrationView merchant = merchantService.register(new RegisterMerchantRequest(
                 "Maple Trading Inc.", "Maple Trading", MerchantType.ENTERPRISE, BusinessCategory.RETAIL,
                 "REG-2024-0042", "TAX-778899", "contact@maple.demo.webmall.test", "+1 514 555 0100",
                 "CA", "CAD", "America/Toronto", true, true, false,
                 "Olivia Owner", "owner@demo.webmall.test"));
-        actAsOwner(merchant.id(), "owner@demo.webmall.test", () -> {
+        actAsOwner(merchant.companyId(), "owner@demo.webmall.test", () -> {
             LocationView main = locationService.list().get(0);
             LocationView store = locationService.create(location("DT01", "Downtown Store", LocationType.STORE,
                     main.id(), "123 Main St", "Montreal"));

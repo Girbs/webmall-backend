@@ -26,8 +26,11 @@ public class MerchantContextInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true; // CORS preflight carries no credentials
         }
-        Optional<MerchantContext> context = Optional.ofNullable(resolver.getIfAvailable())
-                .flatMap(r -> r.resolve(request));
+        // Resolvers are tried in @Order sequence (the temporary access link first, then the dev mock user).
+        Optional<MerchantContext> context = resolver.orderedStream()
+                .map(r -> r.resolve(request))
+                .flatMap(Optional::stream)
+                .findFirst();
         MerchantContextHolder.set(context.orElseThrow(UnauthenticatedException::new));
         return true;
     }

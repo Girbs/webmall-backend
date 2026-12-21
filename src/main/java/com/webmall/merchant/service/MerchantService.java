@@ -2,7 +2,9 @@ package com.webmall.merchant.service;
 
 import com.webmall.merchant.api.MerchantLookup;
 import com.webmall.merchant.api.MerchantRegisteredEvent;
+import com.webmall.merchant.api.MerchantRegistrationView;
 import com.webmall.merchant.api.MerchantView;
+import com.webmall.merchant.api.OwnerAccessProvider;
 import com.webmall.merchant.api.RegisterMerchantRequest;
 import com.webmall.merchant.api.UpdateMerchantRequest;
 import com.webmall.merchant.domain.Merchant;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 
 import static com.webmall.merchant.service.MerchantMapper.applySettings;
 import static com.webmall.merchant.service.MerchantMapper.blankToNull;
@@ -28,20 +31,38 @@ public class MerchantService implements MerchantLookup {
     private final MerchantRepository merchants;
     private final AccessPolicy accessPolicy;
     private final ApplicationEventPublisher events;
+    private final OwnerAccessProvider ownerAccess;
 
     public MerchantService(MerchantRepository merchants, AccessPolicy accessPolicy,
-                           ApplicationEventPublisher events) {
+                           ApplicationEventPublisher events, OwnerAccessProvider ownerAccess) {
         this.merchants = merchants;
         this.accessPolicy = accessPolicy;
         this.events = events;
+        this.ownerAccess = ownerAccess;
     }
 
     /**
      * Onboarding. Saves the merchant and publishes {@link MerchantRegisteredEvent}; the default branch and the
-     * owner user are created by listeners inside this same transaction (all-or-nothing).
+     * owner user are created by listeners inside this same transaction (all-or-nothing). The owner's permanent
+     * access link is issued in the same transaction, so a successful answer always carries a persisted link.
+     *
+     * Idempotent: when the same company (same company email and legal name) is registered again for an owner that
+     * already exists, nothing is created and the existing company, owner and access link are returned. Any other
+     * request for an already registered owner email is still rejected (HTTP 409).
      */
     @Transactional
-    public MerchantView register(RegisterMerchantRequest request) {
+    public MerchantRegistrationView register(RegisterMerchantRequest request) {
+        String ownerEmail = request.ownerEmail().trim().toLowerCase();
+        Optional<MerchantRegistrationView> existing = ownerAccess.findActiveOwnerByEmail(ownerEmail)
+                .flatMap(owner -> merchants.findById(owner.merchantId()).filter(m -> sameCompany(m, request))
+                        .map(m -> registrationOf(m, owner.userId(), false)));
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        return register(request, ownerEmail);
+    }
+
+    private MerchantRegistrationView register(RegisterMerchantRequest request, String ownerEmail) {
         Merchant merchant = new Merchant();
         merchant.setLegalName(request.legalName().trim());
         merchant.setDisplayName(request.displayName().trim());
@@ -62,8 +83,21 @@ public class MerchantService implements MerchantLookup {
 
         events.publishEvent(new MerchantRegisteredEvent(saved.getId(), saved.getDisplayName(),
                 saved.getMerchantType(), saved.getBusinessCategory(), saved.getCountry(), saved.getEmail(),
-                saved.getPhone(), request.ownerFullName().trim(), request.ownerEmail().trim().toLowerCase()));
-        return toView(saved);
+                saved.getPhone(), request.ownerFullName().trim(), ownerEmail));
+        OwnerAccessProvider.OwnerRef owner = ownerAccess.findActiveOwnerByEmail(ownerEmail)
+                .orElseThrow(() -> new IllegalStateException("The owner user was not created"));
+        return registrationOf(saved, owner.userId(), true);
+    }
+
+    private MerchantRegistrationView registrationOf(Merchant merchant, Long ownerUserId, boolean created) {
+        OwnerAccessProvider.OwnerAccess access = ownerAccess.accessFor(ownerUserId);
+        return new MerchantRegistrationView(true, created, toView(merchant), merchant.getId(), access.userId(),
+                access.accessUrl());
+    }
+
+    private static boolean sameCompany(Merchant merchant, RegisterMerchantRequest request) {
+        return merchant.getEmail().equalsIgnoreCase(request.email().trim())
+                && merchant.getLegalName().equalsIgnoreCase(request.legalName().trim());
     }
 
     @Transactional(readOnly = true)
