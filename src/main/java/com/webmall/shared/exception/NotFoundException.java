@@ -1,6 +1,6 @@
 package com.webmall.shared.exception;
 
-/** The requested resource does not exist, or belongs to another merchant (deliberately indistinguishable). */
+/** The requested resource does not exist, or belongs to another company (deliberately indistinguishable). */
 public class NotFoundException extends WebmallException {
 
     public NotFoundException(String resource, Object id) {

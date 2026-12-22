@@ -8,12 +8,12 @@ import jakarta.validation.constraints.Size;
 
 import java.util.Set;
 
-/** Create/update a merchant user. Email is fixed after creation; {@code version} is required on update. */
+/** Create/update a company user. Email is fixed after creation; {@code version} is required on update. */
 public record UserRequest(
         @NotBlank @Email @Size(max = 254) String email,
         @NotBlank @Size(max = 150) String fullName,
         @NotNull Role role,
         Boolean active,
-        Set<Long> locationIds,
+        Set<Long> branchIds,
         Long version) {
 }

@@ -9,7 +9,7 @@ import jakarta.annotation.PostConstruct;
 
 /**
  * Fail-fast guard: the application refuses to start if mock authentication is enabled while a production
- * profile is active, so the mock merchant context can never leak into a real deployment.
+ * profile is active, so the mock company context can never leak into a real deployment.
  */
 @Configuration
 public class MockAuthGuard {

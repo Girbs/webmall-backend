@@ -38,21 +38,21 @@ abstract class PortalApiTestSupport {
         return builder.header("X-Mock-User", user).contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
-    protected long defaultLocationId(String user) throws Exception {
-        for (JsonNode location : fetch("/me/locations", user)) {
-            if (location.get("defaultLocation").asBoolean()) {
-                return location.get("id").asLong();
+    protected long defaultBranchId(String user) throws Exception {
+        for (JsonNode branch : fetch("/me/branches", user)) {
+            if (branch.get("defaultBranch").asBoolean()) {
+                return branch.get("id").asLong();
             }
         }
-        throw new IllegalStateException("No default location for " + user);
+        throw new IllegalStateException("No default branch for " + user);
     }
 
-    protected long locationIdByCode(String user, String code) throws Exception {
-        for (JsonNode location : fetch("/me/locations", user)) {
-            if (code.equals(location.get("code").asText())) {
-                return location.get("id").asLong();
+    protected long branchIdByCode(String user, String code) throws Exception {
+        for (JsonNode branch : fetch("/me/branches", user)) {
+            if (code.equals(branch.get("code").asText())) {
+                return branch.get("id").asLong();
             }
         }
-        throw new IllegalStateException("No location " + code);
+        throw new IllegalStateException("No branch " + code);
     }
 }

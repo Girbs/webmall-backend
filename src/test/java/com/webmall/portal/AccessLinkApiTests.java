@@ -106,7 +106,7 @@ class AccessLinkApiTests extends PortalApiTestSupport {
 
         JsonNode session = resolve(token);
         assertThat(session.get("userId").asLong()).isEqualTo(created.get("userId").asLong());
-        assertThat(session.get("merchantId").asLong()).isEqualTo(created.get("companyId").asLong());
+        assertThat(session.get("companyId").asLong()).isEqualTo(created.get("companyId").asLong());
         assertThat(session.get("email").asText()).isEqualTo("golf.owner@partner.test");
         assertThat(session.get("role").asText()).isEqualTo("OWNER");
         assertThat(session.get("permissions").toString()).contains("USER_MANAGE");
@@ -139,7 +139,7 @@ class AccessLinkApiTests extends PortalApiTestSupport {
 
         assertThat(fetchWithToken("/me", tokenOf(india)).get("displayName").asText()).isEqualTo("India");
         assertThat(fetchWithToken("/me", tokenOf(juliet)).get("displayName").asText()).isEqualTo("Juliet");
-        assertThat(fetchWithToken("/me/locations", tokenOf(india))).hasSize(1);
+        assertThat(fetchWithToken("/me/branches", tokenOf(india))).hasSize(1);
         JsonNode team = fetchWithToken("/me/users", tokenOf(india));
         assertThat(team).hasSize(1);
         assertThat(team.get(0).get("email").asText()).isEqualTo("india.owner@partner.test");
