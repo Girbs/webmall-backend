@@ -6,23 +6,15 @@ package com.webmall.finance.domain;
  * Assets, cost and expenses grow with debits; liabilities, equity and revenue grow with credits.
  */
 public enum AccountClass {
-    ASSET(true, '1'), LIABILITY(false, '2'), EQUITY(false, '3'), REVENUE(false, '4'), COGS(true, '5'),
-    EXPENSE(true, '6'), OTHER(false, '7');
+    ASSET(true), LIABILITY(false), EQUITY(false), REVENUE(false), COGS(true), EXPENSE(true), OTHER(false);
 
     private final boolean debitNormal;
-    private final char codePrefix;
 
-    AccountClass(boolean debitNormal, char codePrefix) {
+    AccountClass(boolean debitNormal) {
         this.debitNormal = debitNormal;
-        this.codePrefix = codePrefix;
     }
 
     public boolean isDebitNormal() {
         return debitNormal;
-    }
-
-    /** First digit a code of this class must start with. */
-    public char codePrefix() {
-        return codePrefix;
     }
 }

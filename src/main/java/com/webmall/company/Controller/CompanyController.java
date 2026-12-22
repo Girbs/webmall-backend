@@ -1,42 +1,46 @@
 package com.webmall.company.Controller;
 
-import com.webmall.company.IController.ICompanyController;
 import com.webmall.company.Model.Company;
-import com.webmall.company.Service.CompanyService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.webmall.company.Repository.CompanyRepository;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/** Only create and list are implemented; the other endpoints answer an empty 200 and are kept for API compatibility. */
 @RestController
-public class CompanyController implements ICompanyController {
+@RequestMapping("/webmall/api/v1/company")
+public class CompanyController {
 
-    @Autowired
-    private CompanyService companyService;
-    @Override
-    public ResponseEntity<Company> createCompany(Company company) {
-        Company savedCompany = companyService.save(company);
-        return ResponseEntity.ok(savedCompany);
+    private final CompanyRepository companies;
+
+    public CompanyController(CompanyRepository companies) {
+        this.companies = companies;
     }
 
-    @Override
+    @PostMapping("/new")
+    public ResponseEntity<Company> createCompany(@RequestBody Company company) {
+        return ResponseEntity.ok(companies.save(company));
+    }
+
+    @GetMapping(value = "/all", produces = MediaType.APPLICATION_JSON_VALUE)
     public List<Company> getAllCompanies() {
-        return companyService.findAll();
+        return companies.findAll();
     }
 
-    @Override
-    public Company getCompanyById(Long id) {
+    @GetMapping("/{id}")
+    public Company getCompanyById(@PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<Company> updateCompany(Company companyDTO, Long id) {
+    @PutMapping("/{id}")
+    public ResponseEntity<Company> updateCompany(@RequestBody Company company, @PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<String> deleteCompany(Long id) {
+    @DeleteMapping("/{id}")
+    public ResponseEntity<String> deleteCompany(@PathVariable Long id) {
         return null;
     }
 }

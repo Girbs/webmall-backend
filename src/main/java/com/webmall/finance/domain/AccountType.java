@@ -8,8 +8,4 @@ public enum AccountType {
     public boolean isImmediatelyAvailable() {
         return this != PAYMENT_PROCESSOR;
     }
-
-    public boolean isCash() {
-        return this == CASH || this == CASH_REGISTER || this == PETTY_CASH;
-    }
 }

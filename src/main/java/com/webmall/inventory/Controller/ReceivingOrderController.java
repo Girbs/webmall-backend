@@ -1,35 +1,35 @@
 package com.webmall.inventory.Controller;
 
-import com.webmall.inventory.IController.IReceivingOrderController;
 import com.webmall.inventory.Model.ReceivingOrder;
-import com.webmall.inventory.Service.ReceivingOrderService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.webmall.inventory.Repository.ReceivingOrderRepository;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
-public class ReceivingOrderController implements IReceivingOrderController {
+@RequestMapping("/webmall/apiv1/receiving-order")
+public class ReceivingOrderController {
 
-    @Autowired
-    private ReceivingOrderService receivingOrderService;
+    private final ReceivingOrderRepository receivingOrders;
 
-    @Override
-    public ResponseEntity<ReceivingOrder> createReceivingOrder(ReceivingOrder receivingOrder) {
-
-        ReceivingOrder receivingOrderdb = receivingOrderService.save(receivingOrder);
-        return ResponseEntity.ok(receivingOrderdb);
+    public ReceivingOrderController(ReceivingOrderRepository receivingOrders) {
+        this.receivingOrders = receivingOrders;
     }
 
-    @Override
+    @PostMapping
+    public ResponseEntity<ReceivingOrder> createReceivingOrder(@RequestBody ReceivingOrder receivingOrder) {
+        return ResponseEntity.ok(receivingOrders.save(receivingOrder));
+    }
+
+    @GetMapping
     public List<ReceivingOrder> getAllReceivingOrder() {
-            return receivingOrderService.findAll();
+        return receivingOrders.findAll();
     }
 
-    @Override
-    public ResponseEntity<List<ReceivingOrder>> getAllReceivingOrderByBranche(Long idBranche) {
-        return ResponseEntity.ok(receivingOrderService.getAllReceivingOrderByBranche(idBranche));
+    @GetMapping(value = "/branche/{id-branche}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<List<ReceivingOrder>> getAllReceivingOrderByBranche(@PathVariable("id-branche") Long idBranche) {
+        return ResponseEntity.ok(receivingOrders.findAllByIdBranche(idBranche));
     }
-
 }

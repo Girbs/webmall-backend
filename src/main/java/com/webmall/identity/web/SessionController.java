@@ -9,8 +9,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-
 /** Tells the portal who is signed in and what they may do (used only to shape the UI; the backend enforces). */
 @RestController
 @RequestMapping("/webmall/api/v1/merchants/me/session")

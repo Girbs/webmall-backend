@@ -1,48 +1,55 @@
 package com.webmall.company.Controller;
 
 import com.webmall.company.DTO.BrancheReceivingOrders;
-import com.webmall.company.IController.IBrancheController;
 import com.webmall.company.Model.Branche;
+import com.webmall.company.Repository.BrancheRepository;
 import com.webmall.company.Service.BrancheService;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/** Only create, list and the receiving-orders view are implemented; the other endpoints answer an empty 200. */
 @RestController
-public class BrancheController implements IBrancheController {
-    @Autowired
-    BrancheService brancheService;
-    @Override
-    public ResponseEntity<Branche> createBranche(Branche branche) {
-        Branche br = brancheService.save(branche);
-        return ResponseEntity.ok(br);
+@RequestMapping("/webmall/api/v1/branche")
+public class BrancheController {
+
+    private final BrancheRepository branches;
+    private final BrancheService brancheService;
+
+    public BrancheController(BrancheRepository branches, BrancheService brancheService) {
+        this.branches = branches;
+        this.brancheService = brancheService;
     }
 
-    @Override
+    @PostMapping("/new")
+    public ResponseEntity<Branche> createBranche(@RequestBody Branche branche) {
+        return ResponseEntity.ok(branches.save(branche));
+    }
+
+    @GetMapping(value = "/all", produces = MediaType.APPLICATION_JSON_VALUE)
     public List<Branche> getAllBranches() {
-        return brancheService.findAll();
+        return branches.findAll();
     }
 
-    @Override
-    public Branche getBrancheById(Long id) {
+    @GetMapping("/{id}")
+    public Branche getBrancheById(@PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<Branche> UpdateBranche(Branche branche, Long id) {
+    @PutMapping("/{id}")
+    public ResponseEntity<Branche> updateBranche(@RequestBody Branche branche, @PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<String> deleteBranche(Long id) {
+    @DeleteMapping("/{id}")
+    public ResponseEntity<String> deleteBranche(@PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<BrancheReceivingOrders> getBranchesWithReceivingOrders(Long idBranche) {
-
+    @GetMapping(value = "/receiving-orders/{id-branche}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<BrancheReceivingOrders> getBranchesWithReceivingOrders(@PathVariable("id-branche") Long idBranche) {
         return ResponseEntity.ok(brancheService.getBranchesWithReceivingOrders(idBranche));
     }
 }

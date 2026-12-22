@@ -1,102 +1,51 @@
 package com.webmall.inventory.Controller;
 
 import com.webmall.inventory.DTO.ProductDTO;
-import com.webmall.inventory.IController.IProductController;
 import com.webmall.inventory.Model.Product;
-import com.webmall.inventory.Service.ProductService;
-import org.springframework.beans.factory.annotation.Autowired;
-import java.util.List;
+import com.webmall.inventory.Repository.ProductRepository;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
+/** Only create and list are implemented; the other endpoints answer an empty 200 and are kept for API compatibility. */
 @RestController
-public class ProductController implements IProductController {
+@RequestMapping("/digimall/apiv1/product")
+public class ProductController {
 
-    @Autowired
-    private ProductService productService;
+    private final ProductRepository products;
 
-    @Override
+    public ProductController(ProductRepository products) {
+        this.products = products;
+    }
+
+    @GetMapping("/api/my-endpoint")
     public String myEndpoint() {
         return "Hello, World!";
     }
 
-    @Override
-    public ResponseEntity<Product> createproduct(Product product) {
-
-        Product productdb = productService.save(product);
-        return ResponseEntity.ok(productdb);
+    @PostMapping
+    public ResponseEntity<Product> createProduct(@RequestBody Product product) {
+        return ResponseEntity.ok(products.save(product));
     }
 
-    @Override
+    @GetMapping
     public List<Product> getAllProduct() {
-
-            return productService.getAllProducts();
-
+        return products.findAll();
     }
 
-    @Override
-    public ProductDTO getProductById(Long id) {
+    @GetMapping("/{id}")
+    public ProductDTO getProductById(@PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<ProductDTO> updateProduct(ProductDTO productDTO, Long id) {
+    @PutMapping("/{id}")
+    public ResponseEntity<ProductDTO> updateProduct(@RequestBody ProductDTO productDTO, @PathVariable Long id) {
         return null;
     }
 
-    @Override
-    public ResponseEntity<String> deleteProduct(Long id) {
+    @DeleteMapping("/{id}")
+    public ResponseEntity<String> deleteProduct(@PathVariable Long id) {
         return null;
     }
-//
-//    @Override
-//    public Product save(Product product) {
-//        return productServiceimpl.save(product);
-//    }
-//
-//    @Override
-//    public ResponseEntity<ProductDTO> createproductDTO(ProductDTO productDTO) {
-//        return new ResponseEntity<>(productServiceimpl.createProduct(productDTO), HttpStatus.CREATED);
-//    }
-//
-//    @Override
-//    public List<ProductDTO> getAllProduct() {
-//        return productServiceimpl.() ;
-//    }
-//
-//    @Override
-//    public ProductDTO getProductById(Long id) {
-//        return productServiceimpl.getProductById(id);
-//    }
-//
-//    @Override
-//    public ResponseEntity<ProductDTO> updateProduct(ProductDTO productDTO, Long id) {
-//        ProductDTO p = productServiceimpl.updateProduct(productDTO, id);
-//        return new ResponseEntity<>(p, HttpStatus.OK);
-//    }
-//
-//    @Override
-//    public ResponseEntity<String> deleteProduct(Long id) {
-//        productServiceimpl.deleteProduct(id);
-//        return new ResponseEntity<>("Product has been deleted", HttpStatus.OK);
-//    }
-//
-//
-//    @Override
-//    public List<Product> findAll() {
-//        System.out.print(productServiceimpl.findAll());
-//        return productServiceimpl.findAll();
-//    }
-//
-//
-//    @Override
-//    public Optional<Product> findById(Long id) {
-//        return  productServiceimpl.findById(id);
-//    }
-//
-//    @Override
-//    public void delete(Long id) {
-//        productServiceimpl.delete(id);
-//    }
-
 }

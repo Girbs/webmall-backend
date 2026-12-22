@@ -71,21 +71,6 @@ public class ChartService {
         throw new BusinessRuleException("No free account code left between " + rangeStart + " and " + rangeEnd);
     }
 
-    /** A manual account: the code must be free and start with the digit of its class. */
-    @Transactional
-    public LedgerAccount createManual(Long merchantId, String code, String name, AccountClass classification) {
-        ensureChart(merchantId);
-        String clean = code == null ? "" : code.trim();
-        if (!clean.matches("\\d{4}") || clean.charAt(0) != classification.codePrefix()) {
-            throw new BusinessRuleException("Account codes have 4 digits and start with "
-                    + classification.codePrefix() + " for " + classification.name().toLowerCase());
-        }
-        if (accounts.existsByMerchantIdAndCode(merchantId, clean)) {
-            throw new BusinessRuleException("The account code " + clean + " is already used");
-        }
-        return accounts.saveAndFlush(new LedgerAccount(merchantId, clean, name.trim(), classification, null));
-    }
-
     @Transactional
     public List<LedgerAccount> list(Long merchantId) {
         ensureChart(merchantId);
