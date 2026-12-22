@@ -6,7 +6,7 @@ import org.springframework.mock.env.MockEnvironment;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The mock merchant context must be impossible to run in production. */
+/** The mock company context must be impossible to run in production. */
 class MockAuthGuardTests {
 
     private static MockAuthGuard guard(boolean mockEnabled, String... profiles) {

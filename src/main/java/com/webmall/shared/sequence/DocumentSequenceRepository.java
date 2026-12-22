@@ -12,15 +12,15 @@ import java.util.Optional;
 public interface DocumentSequenceRepository extends JpaRepository<DocumentSequence, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select s from DocumentSequence s where s.merchantId = :merchantId and s.docType = :docType "
+    @Query("select s from DocumentSequence s where s.companyId = :companyId and s.docType = :docType "
             + "and s.seqYear = :year")
-    Optional<DocumentSequence> findForUpdate(@Param("merchantId") Long merchantId, @Param("docType") String docType,
+    Optional<DocumentSequence> findForUpdate(@Param("companyId") Long companyId, @Param("docType") String docType,
                                              @Param("year") int year);
 
     /** Creates the counter unless it exists, so the first two concurrent callers cannot both insert it. */
     @Modifying
-    @Query(value = "insert into document_sequence (merchant_id, doc_type, seq_year, current_number) "
-            + "values (:merchantId, :docType, :year, 0) on conflict do nothing", nativeQuery = true)
-    int insertIfAbsent(@Param("merchantId") Long merchantId, @Param("docType") String docType,
+    @Query(value = "insert into document_sequence (company_id, doc_type, seq_year, current_number) "
+            + "values (:companyId, :docType, :year, 0) on conflict do nothing", nativeQuery = true)
+    int insertIfAbsent(@Param("companyId") Long companyId, @Param("docType") String docType,
                        @Param("year") int year);
 }

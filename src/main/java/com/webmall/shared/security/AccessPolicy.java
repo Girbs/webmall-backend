@@ -10,19 +10,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class AccessPolicy {
 
-    public MerchantContext requirePermission(Permission permission) {
-        MerchantContext context = MerchantContextHolder.require();
+    public CompanyContext requirePermission(Permission permission) {
+        CompanyContext context = CompanyContextHolder.require();
         if (!context.can(permission)) {
             throw new ForbiddenException("Your role does not allow: " + permission);
         }
         return context;
     }
 
-    /** Permission check plus location scope: managers and staff may only act on their assigned locations. */
-    public MerchantContext requireLocationAccess(Permission permission, Long locationId) {
-        MerchantContext context = requirePermission(permission);
-        if (!context.canAccessLocation(locationId)) {
-            throw new ForbiddenException("You are not assigned to this location");
+    /** Permission check plus branch scope: managers and staff may only act on their assigned branches. */
+    public CompanyContext requireBranchAccess(Permission permission, Long branchId) {
+        CompanyContext context = requirePermission(permission);
+        if (!context.canAccessBranch(branchId)) {
+            throw new ForbiddenException("You are not assigned to this branch");
         }
         return context;
     }

@@ -1,9 +1,8 @@
 package com.webmall.identity.web;
 
 import com.webmall.identity.api.SessionView;
-import com.webmall.shared.security.MerchantContext;
-import com.webmall.shared.security.MerchantContextHolder;
-import com.webmall.shared.security.RolePermissions;
+import com.webmall.shared.security.CompanyContext;
+import com.webmall.shared.security.CompanyContextHolder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,8 +21,12 @@ public class SessionController {
 
     @GetMapping
     public SessionView session() {
-        MerchantContext ctx = MerchantContextHolder.require();
-        return new SessionView(ctx.userId(), ctx.merchantId(), ctx.email(), ctx.fullName(), ctx.role(),
-                RolePermissions.of(ctx.role()), ctx.locationIds().stream().sorted().toList(), mockAuthentication);
+        return sessionOf(CompanyContextHolder.require(), mockAuthentication);
+    }
+
+    /** The effective permissions are the ones read from the member's permission set, not a role table in code. */
+    static SessionView sessionOf(CompanyContext ctx, boolean mockAuthentication) {
+        return new SessionView(ctx.userId(), ctx.companyId(), ctx.email(), ctx.fullName(), ctx.role(),
+                ctx.permissions(), ctx.branchIds().stream().sorted().toList(), mockAuthentication);
     }
 }

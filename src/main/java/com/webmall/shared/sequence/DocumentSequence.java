@@ -5,7 +5,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** Last number issued for one document type of one merchant in one year. Changed only under a row lock. */
+/** Last number issued for one document type of one company in one year. Changed only under a row lock. */
 @Entity
 @Table(name = "document_sequence")
 @Getter
@@ -17,8 +17,8 @@ public class DocumentSequence {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "merchant_id", nullable = false, updatable = false)
-    private Long merchantId;
+    @Column(name = "company_id", nullable = false, updatable = false)
+    private Long companyId;
 
     @Column(name = "doc_type", nullable = false, updatable = false, length = 10)
     private String docType;

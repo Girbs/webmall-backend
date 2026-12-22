@@ -213,11 +213,12 @@ answers 401 for every merchant call, so the portal loads but shows its "not sign
 Options (decision needed from you; none was applied):
 
 * **Temporary partner access links (experimentation only, enabled by default):** the registration answer now carries
-  `accessUrl` = `{MERCHANT_PORTAL_BASE_URL}/access/{token}`. The token is a random UUID v4 stored on the user
-  (`identity_user.access_token`, migration V12), permanent and reusable. The portal sends it as `X-Access-Token`, so
-  the API signs in that user and company. **Anyone holding the link is that user: it is not production
-  authentication.** Use test data only, and replace `AccessTokenMerchantContextResolver` / `AccessLinkService` with
-  real authentication later. `WEBMALL_ACCESS_LINK_ENABLED=false` turns it off.
+  `accessUrl` = `{MERCHANT_PORTAL_BASE_URL}/access/{token}`. The token is a random UUID v4 stored on the company
+  membership (`company_user.token`; it was `identity_user.access_token` before migration V16, which copied every
+  existing token unchanged, so links already e-mailed keep working), permanent and reusable. The portal sends it as
+  `X-Access-Token`, so the API signs in that member and company. **Anyone holding the link is that user: it is not
+  production authentication.** Use test data only, and replace `AccessTokenCompanyContextResolver` /
+  `AccessLinkService` with real authentication later. `WEBMALL_ACCESS_LINK_ENABLED=false` turns it off.
 * **Production-like (default here):** keep `postgres` only. Deploy works, health checks pass, the UI shows the 401
   screen until real authentication is added.
 * **Demo/staging only:** `SPRING_PROFILES_ACTIVE=postgres,dev` gives mock sign-in plus demo data. Then **anyone with

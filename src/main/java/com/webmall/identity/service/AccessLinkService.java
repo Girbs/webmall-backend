@@ -1,8 +1,8 @@
 package com.webmall.identity.service;
 
-import com.webmall.identity.domain.MerchantUser;
-import com.webmall.identity.repository.MerchantUserRepository;
-import com.webmall.merchant.api.OwnerAccessProvider;
+import com.webmall.identity.domain.CompanyUser;
+import com.webmall.identity.repository.CompanyUserRepository;
+import com.webmall.company.api.OwnerAccessProvider;
 import com.webmall.shared.exception.NotFoundException;
 import com.webmall.shared.security.Role;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,8 +15,8 @@ import java.util.UUID;
 
 /**
  * TEMPORARY (experimentation phase): issues the permanent, reusable access link of a user. The token is a random
- * UUID v4 (java.util.UUID uses SecureRandom), stored on the user, never derived from an id or an email, and never
- * logged. It is generated once and then only read, so a retried registration returns the same link.
+ * UUID v4 (java.util.UUID uses SecureRandom), stored on the company membership (company_user.token), never derived
+ * from an id or an email, and never logged. It is generated once and then only read, so a retried registration returns the same link.
  *
  * The public base URL comes from the single property {@code webmall.merchant-portal.base-url}
  * (environment variable MERCHANT_PORTAL_BASE_URL); nothing else builds access URLs.
@@ -26,10 +26,10 @@ public class AccessLinkService implements OwnerAccessProvider {
 
     static final String ACCESS_PATH = "/access/";
 
-    private final MerchantUserRepository users;
+    private final CompanyUserRepository users;
     private final String baseUrl;
 
-    public AccessLinkService(MerchantUserRepository users,
+    public AccessLinkService(CompanyUserRepository users,
                              @Value("${webmall.merchant-portal.base-url}") String configuredBaseUrl) {
         this.users = users;
         this.baseUrl = validatedBaseUrl(configuredBaseUrl);
@@ -38,20 +38,23 @@ public class AccessLinkService implements OwnerAccessProvider {
     @Override
     @Transactional(readOnly = true)
     public Optional<OwnerRef> findActiveOwnerByEmail(String email) {
-        return users.findByEmailIgnoreCase(email)
-                .filter(u -> u.isActive() && u.getRole() == Role.OWNER)
-                .map(u -> new OwnerRef(u.getId(), u.getMerchantId()));
+        return users.findByUserEmailIgnoreCaseOrderByIdAsc(email).stream()
+                .filter(m -> m.isActive() && m.portalRole().filter(r -> r == Role.OWNER).isPresent())
+                .findFirst()
+                .map(m -> new OwnerRef(m.getUser().getId(), m.getCompanyId()));
     }
 
+    /** The reported user id is the person's id (app_user.id), which is what Salesforce has always stored. */
     @Override
     @Transactional
-    public OwnerAccess accessFor(Long userId) {
-        MerchantUser user = users.findById(userId).orElseThrow(() -> new NotFoundException("User", userId));
-        if (user.getAccessToken() == null) {
-            user.setAccessToken(UUID.randomUUID().toString());
-            user = users.saveAndFlush(user);
+    public OwnerAccess accessFor(Long userId, Long companyId) {
+        CompanyUser membership = users.findByUserIdAndCompanyId(userId, companyId)
+                .orElseThrow(() -> new NotFoundException("User", userId));
+        if (membership.getToken() == null) {
+            membership.setToken(UUID.randomUUID().toString());
+            membership = users.saveAndFlush(membership);
         }
-        return new OwnerAccess(user.getId(), accessUrl(user.getAccessToken()));
+        return new OwnerAccess(membership.getUser().getId(), accessUrl(membership.getToken()));
     }
 
     String accessUrl(String token) {
