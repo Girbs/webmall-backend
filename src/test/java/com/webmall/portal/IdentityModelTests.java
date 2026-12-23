@@ -24,10 +24,10 @@ class IdentityModelTests extends PortalApiTestSupport {
 
     @Test
     void theStandardPermissionSetsAreSeeded() {
-        assertThat(permissionCount("STANDARD_CUSTOMER")).isZero();
-        assertThat(permissionCount("STANDARD_COMPANY_OWNER")).isEqualTo(10);
-        assertThat(permissionCount("MERCHANT_MANAGER")).isEqualTo(4);
-        assertThat(permissionCount("MERCHANT_STAFF")).isEqualTo(2);
+        assertThat(permissionCount("STANDARD_CUSTOMER")).isEqualTo(1);
+        assertThat(permissionCount("STANDARD_COMPANY_OWNER")).isEqualTo(28);
+        assertThat(permissionCount("MERCHANT_MANAGER")).isEqualTo(22);
+        assertThat(permissionCount("MERCHANT_STAFF")).isEqualTo(11);
         assertThat(jdbc.queryForObject(
                 "select audience from permission_set where name = 'STANDARD_COMPANY_OWNER'", String.class))
                 .isEqualTo("COMPANY_OWNER");

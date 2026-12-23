@@ -1,0 +1,35 @@
+package com.webmall.sales.service;
+
+import com.webmall.inventory.service.LotOutflowSource;
+import com.webmall.sales.repository.OrderLineRepository;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Stock reserved by orders. Registered with the inventory ledger, so every stock view, transfer, count and later sale
+ * sees an order's units as gone the moment it is placed; cancelling the order gives them back.
+ */
+@Component
+public class OrderOutflow implements LotOutflowSource {
+
+    private final OrderLineRepository lines;
+
+    public OrderOutflow(OrderLineRepository lines) {
+        this.lines = lines;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds) {
+        Map<Long, BigDecimal> out = new HashMap<>();
+        for (Object[] row : lines.outflowByLot(companyId, lotIds)) {
+            out.put((Long) row[0], (BigDecimal) row[1]);
+        }
+        return out;
+    }
+}

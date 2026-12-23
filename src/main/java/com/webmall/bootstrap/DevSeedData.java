@@ -2,10 +2,16 @@ package com.webmall.bootstrap;
 
 import com.webmall.identity.api.AuthorizationDtos.RoleRequest;
 import com.webmall.identity.api.AuthorizationDtos.RoleView;
+import com.webmall.identity.api.CustomerDtos.AddressRequest;
+import com.webmall.identity.api.CustomerDtos.RegisterCustomerRequest;
 import com.webmall.identity.api.UserRequest;
 import com.webmall.identity.api.UserRequest.Assignment;
 import com.webmall.identity.repository.CompanyUserRepository;
+import com.webmall.identity.repository.CustomerRepository;
 import com.webmall.identity.security.CompanyContexts;
+import com.webmall.identity.security.CustomerContexts;
+import com.webmall.identity.service.CustomerAddressService;
+import com.webmall.identity.service.CustomerService;
 import com.webmall.identity.service.PermissionSetService;
 import com.webmall.identity.service.RoleService;
 import com.webmall.identity.service.UserService;
@@ -22,6 +28,8 @@ import com.webmall.company.service.CompanyService;
 import com.webmall.shared.domain.RecordStatus;
 import com.webmall.shared.security.CompanyContext;
 import com.webmall.shared.security.CompanyContextHolder;
+import com.webmall.shared.security.CustomerContext;
+import com.webmall.shared.security.CustomerContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -50,10 +58,14 @@ public class DevSeedData implements ApplicationRunner {
     private final UserService userService;
     private final RoleService roleService;
     private final PermissionSetService permissionSetService;
+    private final CustomerService customerService;
+    private final CustomerAddressService customerAddressService;
+    private final CustomerRepository customers;
 
     public DevSeedData(CompanyRepository companies, CompanyUserRepository users, CompanyService companyService,
                        BranchService branchService, UserService userService, RoleService roleService,
-                       PermissionSetService permissionSetService) {
+                       PermissionSetService permissionSetService, CustomerService customerService,
+                       CustomerAddressService customerAddressService, CustomerRepository customers) {
         this.companies = companies;
         this.users = users;
         this.companyService = companyService;
@@ -61,6 +73,9 @@ public class DevSeedData implements ApplicationRunner {
         this.userService = userService;
         this.roleService = roleService;
         this.permissionSetService = permissionSetService;
+        this.customerService = customerService;
+        this.customerAddressService = customerAddressService;
+        this.customers = customers;
     }
 
     @Override
@@ -70,7 +85,22 @@ public class DevSeedData implements ApplicationRunner {
         }
         seedEnterprise();
         seedSoloServiceProvider();
+        seedCustomer();
         log.info("Development seed data loaded (companies: {}, users: {})", companies.count(), users.count());
+    }
+
+    /** A shopper with one address: customers belong to no company, so this is seeded on its own. */
+    private void seedCustomer() {
+        customerService.register(new RegisterCustomerRequest("customer@demo.webmall.test", "Cora Customer", null));
+        CustomerContext shopper = customers.findByUserEmailIgnoreCase("customer@demo.webmall.test")
+                .flatMap(CustomerContexts::of).orElseThrow();
+        CustomerContextHolder.set(shopper);
+        try {
+            customerAddressService.create(new AddressRequest("Home", "Cora Customer", null, "45 Elm Street", null,
+                    "Montreal", "QC", "H2X 1Y4", "CA", true, null, null));
+        } finally {
+            CustomerContextHolder.clear();
+        }
     }
 
     /** A multi-branch enterprise selling online and in store, with a manager and a staff member. */

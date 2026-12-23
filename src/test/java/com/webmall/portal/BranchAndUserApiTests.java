@@ -186,13 +186,13 @@ class BranchAndUserApiTests extends PortalApiTestSupport {
 
         // a delegated administrator may assign roles only up to what they hold themselves
         long adminSet = create("/me/permission-sets", owner, "{\"name\":\"team admin\",\"label\":\"Team admin\","
-                + "\"permissions\":[\"COMPANY_VIEW\",\"BRANCH_VIEW\",\"USER_VIEW\",\"USER_MANAGE\"]}").get("id").asLong();
+                + "\"permissions\":[\"COMPANY_VIEW\",\"BRANCH_VIEW\",\"USER_VIEW\",\"USER_MANAGE\",\"PRODUCT_VIEW\",\"SUPPLIER_VIEW\",\"RECEPTION_VIEW\",\"INVENTORY_VIEW\",\"TRANSFER_VIEW\",\"STOCK_COUNT_VIEW\",\"ORDER_VIEW\",\"SHIPMENT_VIEW\",\"PAYMENT_VIEW\"]}").get("id").asLong();
         long adminRole = create("/me/roles", owner, "{\"name\":\"Team admin\",\"permissionSetIds\":[" + adminSet + "]}")
                 .get("id").asLong();
         create("/me/users", owner, "{\"email\":\"admin1@authz.test\",\"fullName\":\"Ada Admin\",\"assignments\":["
                 + assignment(store, adminRole) + "]}");
         String admin = "admin1@authz.test";
-        // Clerk (COMPANY_VIEW, BRANCH_VIEW) is a subset of what the admin holds: allowed
+        // Staff (company, branch, product and supplier viewing) is a subset of what the admin holds: allowed
         mvc.perform(postAs("/me/users", admin, "{\"email\":\"clerk1@authz.test\",\"fullName\":\"Cleo Clerk\","
                 + "\"assignments\":[" + assignment(store, staffRole) + "]}")).andExpect(status().isCreated());
         // Lead carries BRANCH_UPDATE, which the admin does not hold: refused, nothing is created

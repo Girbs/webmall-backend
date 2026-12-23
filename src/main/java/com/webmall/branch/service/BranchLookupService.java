@@ -3,7 +3,9 @@ package com.webmall.branch.service;
 import com.webmall.branch.api.BranchLookup;
 import com.webmall.branch.domain.Branch;
 import com.webmall.branch.repository.BranchRepository;
+import com.webmall.shared.exception.NotFoundException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
@@ -29,4 +31,23 @@ public class BranchLookupService implements BranchLookup {
         return branches.findByCompanyIdAndIdInOrderByTypeAscNameAsc(companyId, branchIds).stream()
                 .filter(Branch::isActive).map(Branch::getId).collect(Collectors.toSet());
     }
+
+    /** Joins the caller's read-write transaction: PostgreSQL refuses row locks in a read-only one. */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForStockMovement(Long companyId, Long branchId) {
+        branches.findForShare(branchId, companyId).orElseThrow(() -> new NotFoundException("Branch", branchId));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForStockCount(Long companyId, Long branchId) {
+        branches.findForUpdate(branchId, companyId).orElseThrow(() -> new NotFoundException("Branch", branchId));
+    }
+
+    @Override
+    public java.util.List<Long> activeBranchIdsDefaultFirst(Long companyId) {
+        return branches.findActiveIdsDefaultFirst(companyId);
+    }
 }
+

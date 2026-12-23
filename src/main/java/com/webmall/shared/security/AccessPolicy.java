@@ -28,6 +28,22 @@ public class AccessPolicy {
         return context;
     }
 
+    /** Where the permission is held: everywhere for the owner, otherwise the branches whose role grants it. */
+    public BranchScope branchScope(Permission permission) {
+        CompanyContext context = CompanyContextHolder.require();
+        if (context.ownerPermissions().contains(permission)) {
+            return new BranchScope(true, java.util.Set.of());
+        }
+        java.util.Set<Long> ids = context.branches().values().stream()
+                .filter(access -> access.permissions().contains(permission))
+                .map(CompanyContext.BranchAccess::branchId)
+                .collect(java.util.stream.Collectors.toSet());
+        if (ids.isEmpty()) {
+            throw new ForbiddenException("You do not have the permission: " + permission);
+        }
+        return new BranchScope(false, ids);
+    }
+
     /**
      * The permission is held company-wide, through the owner's global permission set. For operations that belong to
      * no single branch (creating a branch, the company profile, roles and permission sets): a branch-level role can

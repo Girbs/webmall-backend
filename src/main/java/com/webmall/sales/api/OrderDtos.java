@@ -1,0 +1,70 @@
+package com.webmall.sales.api;
+
+import com.webmall.sales.domain.OrderStatus;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * Request and read models of orders. The shopper and the company see the same order differently: the shopper never
+ * sees branches, lots or costs; the company sees who ordered, where from, and what each lot cost.
+ */
+public final class OrderDtos {
+
+    private OrderDtos() {
+    }
+
+    public record OrderLineRequest(
+            @NotNull Long productId,
+            @NotNull @DecimalMin(value = "0.0001", message = "must be greater than zero") BigDecimal quantity) {
+    }
+
+    /**
+     * {@code clientReference} is chosen by the shopper's app: sending the same one again returns the order already
+     * placed instead of placing a second one. The fulfilment branch is never part of the request.
+     */
+    public record PlaceOrderRequest(
+            @NotNull Long companyId,
+            @NotNull Long addressId,
+            @Size(max = 60) String clientReference,
+            @Size(max = 1000) String notes,
+            @NotEmpty @Valid List<OrderLineRequest> lines) {
+    }
+
+    public record ShippingAddress(String recipientName, String phone, String addressLine1, String addressLine2,
+                                  String city, String region, String postalCode, String country) {
+    }
+
+    public record CustomerOrderLineView(Long productId, String sku, String name, BigDecimal quantity,
+                                        BigDecimal unitPrice, BigDecimal lineTotal) {
+    }
+
+    /** An order as the shopper sees it, one line per product. */
+    public record CustomerOrderView(Long id, String reference, Long companyId, String companyName, OrderStatus status,
+                                    String currency, boolean pricesIncludeTax, BigDecimal taxRate, BigDecimal subtotal,
+                                    BigDecimal taxTotal, BigDecimal total, ShippingAddress shipTo, String notes,
+                                    Instant placedAt, Instant cancelledAt, List<CustomerOrderLineView> lines,
+                                    Long version) {
+    }
+
+    public record CustomerInfo(Long id, String fullName, String email, String phone) {
+    }
+
+    /** One lot an order took stock from. */
+    public record OrderLineView(Long id, Long productId, String sku, String name, Long stockId, BigDecimal quantity,
+                                BigDecimal unitPrice, BigDecimal unitCost, BigDecimal lineTotal) {
+    }
+
+    /** An order as the company sees it: who ordered, from which branch, lot by lot. */
+    public record OrderView(Long id, String reference, Long branchId, CustomerInfo customer, OrderStatus status,
+                            String currency, boolean pricesIncludeTax, BigDecimal taxRate, BigDecimal subtotal,
+                            BigDecimal taxTotal, BigDecimal total, ShippingAddress shipTo, String notes,
+                            Instant placedAt, Instant cancelledAt, List<OrderLineView> lines, Long version) {
+    }
+}

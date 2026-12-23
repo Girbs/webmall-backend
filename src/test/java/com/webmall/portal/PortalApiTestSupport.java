@@ -10,6 +10,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Shared helpers for merchant-portal API tests; they run against the 'dev' profile seed data. */
@@ -75,4 +77,86 @@ abstract class PortalApiTestSupport {
         }
         throw new IllegalStateException("No standard permission set " + name);
     }
+
+    private static final java.util.concurrent.atomic.AtomicInteger PRODUCT_SEQUENCE =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** A new active product of the user's company; the unit decides whether quantities may have decimals. */
+    protected long newProduct(String user, String unit) throws Exception {
+        String sku = "TST-" + PRODUCT_SEQUENCE.incrementAndGet();
+        String body = "{\"sku\":\"" + sku + "\",\"name\":\"Item " + sku + "\",\"unit\":\"" + unit + "\",\"salePrice\":9}";
+        return json.readTree(mvc.perform(as(post(BASE + "/me/products"), user, body))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+    }
+
+    protected static String receptionBody(long branchId, long productId, String quantity, String cost) {
+        return "{\"branchId\":" + branchId + ",\"lines\":[{\"productId\":" + productId + ",\"quantity\":" + quantity
+                + ",\"unitCost\":" + cost + "}]}";
+    }
+
+    protected JsonNode draft(String user, long branchId, long productId, String quantity, String cost) throws Exception {
+        return json.readTree(mvc.perform(as(post(BASE + "/me/receptions"), user,
+                        receptionBody(branchId, productId, quantity, cost)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    }
+
+    /** Receives {@code quantity} of the product into the branch and posts it: the stock is on hand afterwards. */
+    protected void stockIn(String user, long branchId, long productId, String quantity, String cost) throws Exception {
+        long id = draft(user, branchId, productId, quantity, cost).get("id").asLong();
+        mvc.perform(as(post(BASE + "/me/receptions/" + id + "/post"), user, "")).andExpect(status().isOk());
+    }
+
+    /** Calculated stock of one product in one branch, as the consolidated inventory reports it. */
+    protected java.math.BigDecimal onHand(String user, long branchId, long productId) throws Exception {
+        for (JsonNode row : fetch("/me/inventory/stock?branchId=" + branchId, user)) {
+            if (row.get("productId").asLong() == productId) {
+                return row.get("onHand").decimalValue();
+            }
+        }
+        return java.math.BigDecimal.ZERO;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger BRANCH_SEQUENCE =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * A new empty branch of the user's company (the owner holds every permission in it). Tests that freeze a branch,
+     * like stock counts, use their own so they can never block the shared demo branches.
+     */
+    protected long newBranch(String user) throws Exception {
+        String code = "CB" + BRANCH_SEQUENCE.incrementAndGet();
+        String body = "{\"code\":\"" + code + "\",\"name\":\"Branch " + code + "\",\"type\":\"RETAIL_STORE\"}";
+        return json.readTree(mvc.perform(as(post(BASE + "/me/branches"), user, body))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+    }
+    protected JsonNode startCount(String user, long branchId) throws Exception {
+        return json.readTree(mvc.perform(as(post(BASE + "/me/stock-counts"), user, "{\"branchId\":" + branchId + "}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    }
+
+    protected static String countedBody(long productId, String quantity) {
+        return "{\"items\":[{\"productId\":" + productId + ",\"countedQuantity\":" + quantity + "}]}";
+    }
+
+    protected JsonNode recordCount(String user, long countId, String body) throws Exception {
+        return json.readTree(mvc.perform(as(put(BASE + "/me/stock-counts/" + countId + "/items"), user, body))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    protected JsonNode balanceCount(String user, long countId) throws Exception {
+        return json.readTree(mvc.perform(as(post(BASE + "/me/stock-counts/" + countId + "/balance"), user, ""))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    /** Value (quantity x lot cost) of one product in one branch, as the consolidated inventory reports it. */
+    protected java.math.BigDecimal valueOf(String user, long branchId, long productId) throws Exception {
+        for (JsonNode row : fetch("/me/inventory/stock?branchId=" + branchId, user)) {
+            if (row.get("productId").asLong() == productId) {
+                return row.get("value").decimalValue();
+            }
+        }
+        return java.math.BigDecimal.ZERO;
+    }
+
+
 }
