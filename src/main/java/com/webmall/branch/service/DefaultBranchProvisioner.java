@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalTime;
 
 /**
- * Creates the default branch when a company registers. It runs synchronously inside the registration
+ * Creates the default branch (headquarters) when a company registers. It runs synchronously inside the registration
  * transaction (plain @EventListener), so a company never exists without its default branch.
  */
 @Component
@@ -32,10 +32,9 @@ public class DefaultBranchProvisioner {
         Branch branch = new Branch();
         branch.setCompanyId(event.companyId());
         branch.setCode(DEFAULT_BRANCH_CODE);
-        branch.setName(event.displayName() + " - Main Branch");
-        branch.setType(BranchType.BRANCH);
+        branch.setName(event.displayName() + " - Headquarters");
+        branch.setType(BranchType.HEADQUARTERS);
         branch.setDefaultBranch(true);
-        branch.setActive(true);
         branch.setEmail(event.email());
         branch.setPhone(event.phone());
         branch.setCountry(event.country());

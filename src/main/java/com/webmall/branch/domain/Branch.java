@@ -1,6 +1,7 @@
 package com.webmall.branch.domain;
 
 import com.webmall.shared.audit.AuditableEntity;
+import com.webmall.shared.domain.RecordStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -9,7 +10,7 @@ import lombok.Setter;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A branch, store or warehouse that belongs to exactly one company. */
+/** An operational establishment (headquarters, warehouse, store, ...) that belongs to exactly one company. */
 @Entity
 @Table(name = "branch")
 @Getter
@@ -25,23 +26,20 @@ public class Branch extends AuditableEntity {
     @Column(name = "company_id", nullable = false, updatable = false)
     private Long companyId;
 
-    /** Optional parent BRANCH for a store or warehouse. */
-    @Column(name = "parent_id")
-    private Long parentId;
-
     @Column(nullable = false, length = 30)
     private String code;
     @Column(nullable = false, length = 150)
     private String name;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "branch_type", nullable = false, length = 15)
+    @Column(name = "branch_type", nullable = false, length = 25)
     private BranchType type;
 
     @Column(name = "is_default", nullable = false)
     private boolean defaultBranch;
-    @Column(nullable = false)
-    private boolean active = true;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private RecordStatus status = RecordStatus.ACTIVE;
 
     @Column(length = 254)
     private String email;
@@ -66,4 +64,8 @@ public class Branch extends AuditableEntity {
     @CollectionTable(name = "branch_operating_hours", joinColumns = @JoinColumn(name = "branch_id"))
     @OrderBy("dayOfWeek ASC")
     private List<OperatingHours> operatingHours = new ArrayList<>();
+
+    public boolean isActive() {
+        return status == RecordStatus.ACTIVE;
+    }
 }

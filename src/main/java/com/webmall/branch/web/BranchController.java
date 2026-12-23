@@ -44,6 +44,6 @@ public class BranchController {
 
     @PatchMapping("/{id}/status")
     public BranchView setStatus(@PathVariable Long id, @Valid @RequestBody BranchStatusRequest request) {
-        return service.setActive(id, request.active());
+        return service.setStatus(id, request.status());
     }
 }

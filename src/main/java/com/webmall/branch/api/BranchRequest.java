@@ -11,14 +11,13 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 
 /**
- * Create/update payload. {@code type} is honoured on create only (a branch's type cannot change afterwards).
+ * Create/update payload. {@code code} is honoured on create only (it identifies the branch within its company).
  * {@code version} is required on update (optimistic locking) and ignored on create.
  */
 public record BranchRequest(
         @NotBlank @Size(max = 30) @Pattern(regexp = "[A-Za-z0-9_-]+", message = "letters, digits, - and _ only") String code,
         @NotBlank @Size(max = 150) String name,
         @NotNull BranchType type,
-        Long parentId,
         @Email @Size(max = 254) String email,
         @Size(max = 40) String phone,
         @Size(max = 200) String addressLine1,

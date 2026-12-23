@@ -108,7 +108,7 @@ class AccessLinkApiTests extends PortalApiTestSupport {
         assertThat(session.get("userId").asLong()).isEqualTo(created.get("userId").asLong());
         assertThat(session.get("companyId").asLong()).isEqualTo(created.get("companyId").asLong());
         assertThat(session.get("email").asText()).isEqualTo("golf.owner@partner.test");
-        assertThat(session.get("role").asText()).isEqualTo("OWNER");
+        assertThat(session.get("owner").asBoolean()).isTrue();
         assertThat(session.get("permissions").toString()).contains("USER_MANAGE");
         assertThat(session.toString()).doesNotContain(token);
     }

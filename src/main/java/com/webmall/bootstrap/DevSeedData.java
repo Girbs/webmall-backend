@@ -1,8 +1,13 @@
 package com.webmall.bootstrap;
 
+import com.webmall.identity.api.AuthorizationDtos.RoleRequest;
+import com.webmall.identity.api.AuthorizationDtos.RoleView;
 import com.webmall.identity.api.UserRequest;
+import com.webmall.identity.api.UserRequest.Assignment;
 import com.webmall.identity.repository.CompanyUserRepository;
 import com.webmall.identity.security.CompanyContexts;
+import com.webmall.identity.service.PermissionSetService;
+import com.webmall.identity.service.RoleService;
 import com.webmall.identity.service.UserService;
 import com.webmall.branch.api.BranchRequest;
 import com.webmall.branch.api.BranchView;
@@ -14,9 +19,9 @@ import com.webmall.company.domain.BusinessCategory;
 import com.webmall.company.domain.MerchantType;
 import com.webmall.company.repository.CompanyRepository;
 import com.webmall.company.service.CompanyService;
+import com.webmall.shared.domain.RecordStatus;
 import com.webmall.shared.security.CompanyContext;
 import com.webmall.shared.security.CompanyContextHolder;
-import com.webmall.shared.security.Role;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -24,6 +29,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -42,14 +48,19 @@ public class DevSeedData implements ApplicationRunner {
     private final CompanyService companyService;
     private final BranchService branchService;
     private final UserService userService;
+    private final RoleService roleService;
+    private final PermissionSetService permissionSetService;
 
     public DevSeedData(CompanyRepository companies, CompanyUserRepository users, CompanyService companyService,
-                       BranchService branchService, UserService userService) {
+                       BranchService branchService, UserService userService, RoleService roleService,
+                       PermissionSetService permissionSetService) {
         this.companies = companies;
         this.users = users;
         this.companyService = companyService;
         this.branchService = branchService;
         this.userService = userService;
+        this.roleService = roleService;
+        this.permissionSetService = permissionSetService;
     }
 
     @Override
@@ -71,17 +82,27 @@ public class DevSeedData implements ApplicationRunner {
                 "Olivia Owner", "owner@demo.webmall.test"));
         actAsOwner(company.companyId(), "owner@demo.webmall.test", () -> {
             BranchView main = branchService.list().get(0);
-            BranchView store = branchService.create(branch("DT01", "Downtown Store", BranchType.STORE,
-                    main.id(), "123 Main St", "Montreal"));
+            BranchView store = branchService.create(branch("DT01", "Downtown Store", BranchType.RETAIL_STORE,
+                    "123 Main St", "Montreal"));
             branchService.create(branch("WH01", "Central Warehouse", BranchType.WAREHOUSE,
-                    main.id(), "9 Industrial Rd", "Laval"));
-            branchService.create(branch("EAST", "East Branch", BranchType.BRANCH,
-                    null, "77 East Ave", "Quebec City"));
-            userService.create(new UserRequest("manager@demo.webmall.test", "Marc Manager", Role.MANAGER, true,
-                    Set.of(main.id(), store.id()), null));
-            userService.create(new UserRequest("staff@demo.webmall.test", "Sara Staff", Role.STAFF, true,
-                    Set.of(store.id()), null));
+                    "9 Industrial Rd", "Laval"));
+            branchService.create(branch("EAST", "East Office", BranchType.OFFICE,
+                    "77 East Ave", "Quebec City"));
+            RoleView manager = roleFor("Manager", "Runs the branches they are assigned to", "MERCHANT_MANAGER");
+            RoleView staff = roleFor("Staff", "Day-to-day work in the branches they are assigned to", "MERCHANT_STAFF");
+            userService.create(new UserRequest("manager@demo.webmall.test", "Marc Manager", null, RecordStatus.ACTIVE,
+                    List.of(new Assignment(main.id(), manager.id()), new Assignment(store.id(), manager.id())), null));
+            userService.create(new UserRequest("staff@demo.webmall.test", "Sara Staff", null, RecordStatus.ACTIVE,
+                    List.of(new Assignment(store.id(), staff.id())), null));
         });
+    }
+
+    /** A company role bundling one standard (global) permission set, created through the real service. */
+    private RoleView roleFor(String name, String description, String standardSet) {
+        Long setId = permissionSetService.list().stream()
+                .filter(s -> !s.custom() && s.name().equals(standardSet))
+                .findFirst().orElseThrow().id();
+        return roleService.create(new RoleRequest(name, description, RecordStatus.ACTIVE, Set.of(setId), null));
     }
 
     /** An individual offering services only - exercises the "no inventory noise" adaptive navigation. */
@@ -107,9 +128,8 @@ public class DevSeedData implements ApplicationRunner {
         }
     }
 
-    private static BranchRequest branch(String code, String name, BranchType type, Long parentId,
-                                            String address, String city) {
-        return new BranchRequest(code, name, type, parentId, null, "+1 514 555 01" + code.length() + "0",
+    private static BranchRequest branch(String code, String name, BranchType type, String address, String city) {
+        return new BranchRequest(code, name, type, null, "+1 514 555 01" + code.length() + "0",
                 address, null, city, "QC", null, "CA", null, null, null);
     }
 }
