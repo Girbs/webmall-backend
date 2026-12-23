@@ -1,0 +1,16 @@
+package com.webmall.inventory.service;
+
+import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.Map;
+
+/**
+ * A module that takes quantity out of stock lots (order allocations, transfers out, deficit adjustments) registers one
+ * of these as a Spring bean. {@link StockLedger} adds every source up, so "what is left in a lot" is calculated in one
+ * place and a new way of consuming stock can never be forgotten by the inventory views.
+ */
+public interface LotOutflowSource {
+
+    /** Quantity that has left each of the given lots (lot id to quantity); lots with no outflow may be omitted. */
+    Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds);
+}
