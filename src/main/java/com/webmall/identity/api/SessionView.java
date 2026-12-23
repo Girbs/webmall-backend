@@ -1,12 +1,20 @@
 package com.webmall.identity.api;
 
 import com.webmall.shared.security.Permission;
-import com.webmall.shared.security.Role;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
-/** What the portal needs to know about the signed-in user: identity, role, effective permissions, scope. */
-public record SessionView(Long userId, Long companyId, String email, String fullName, Role role,
-                          Set<Permission> permissions, List<Long> branchIds, boolean mockAuthentication) {
+/**
+ * What the portal needs to know about the signed-in user: identity, whether they own the company, their effective
+ * permissions (anywhere), the company-wide ones (only the owner's global set grants these: creating branches, the
+ * business profile, roles and permission sets) and, per branch, the role held there and what it grants.
+ */
+public record SessionView(Long userId, Long companyId, String email, String fullName, boolean owner,
+                          Set<Permission> permissions, Set<Permission> companyPermissions, List<Long> branchIds,
+                          Map<Long, BranchRole> branchRoles, boolean mockAuthentication) {
+
+    public record BranchRole(String roleName, Set<Permission> permissions) {
+    }
 }

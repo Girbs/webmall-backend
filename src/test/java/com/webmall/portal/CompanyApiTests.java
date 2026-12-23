@@ -21,16 +21,19 @@ class CompanyApiTests extends PortalApiTestSupport {
              "ownerFullName":"Owner","ownerEmail":"%s"}""";
 
     @Test
-    void sessionExposesRoleAndPermissions() throws Exception {
+    void sessionExposesOwnershipRolesAndPermissions() throws Exception {
         JsonNode owner = fetch("/me/session", OWNER);
-        assertThat(owner.get("role").asText()).isEqualTo("OWNER");
+        assertThat(owner.get("owner").asBoolean()).isTrue();
         assertThat(owner.get("mockAuthentication").asBoolean()).isTrue();
-        assertThat(owner.get("permissions").toString()).contains("USER_MANAGE");
+        assertThat(owner.get("permissions").toString()).contains("USER_MANAGE", "ROLE_MANAGE", "PERMISSION_SET_MANAGE");
 
         JsonNode staff = fetch("/me/session", STAFF);
-        assertThat(staff.get("role").asText()).isEqualTo("STAFF");
+        assertThat(staff.get("owner").asBoolean()).isFalse();
         assertThat(staff.get("permissions").toString()).doesNotContain("USER_MANAGE", "BRANCH_CREATE");
         assertThat(staff.get("branchIds")).hasSize(1);
+        long staffBranch = staff.get("branchIds").get(0).asLong();
+        assertThat(staff.get("branchRoles").get(String.valueOf(staffBranch)).get("roleName").asText())
+                .isEqualTo("Staff");
     }
 
     @Test
@@ -47,9 +50,9 @@ class CompanyApiTests extends PortalApiTestSupport {
 
         JsonNode branches = fetch("/me/branches", "zed.owner@shop.test");
         assertThat(branches).hasSize(1);
-        assertThat(branches.get(0).get("type").asText()).isEqualTo("BRANCH");
+        assertThat(branches.get(0).get("type").asText()).isEqualTo("HEADQUARTERS");
         assertThat(branches.get(0).get("defaultBranch").asBoolean()).isTrue();
-        assertThat(fetch("/me/session", "zed.owner@shop.test").get("role").asText()).isEqualTo("OWNER");
+        assertThat(fetch("/me/session", "zed.owner@shop.test").get("owner").asBoolean()).isTrue();
     }
 
     @Test

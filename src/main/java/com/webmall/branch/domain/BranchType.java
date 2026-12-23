@@ -1,12 +1,15 @@
 package com.webmall.branch.domain;
 
 /**
- * BRANCH = a business unit (the default one is created with the company); STORE = a physical point of sale;
- * WAREHOUSE = a stock-holding site. The portal shows them all as "branches" - the type only drives
- * which capabilities (POS, fulfillment, stock) make sense.
+ * What an operational establishment is. Every company gets one HEADQUARTERS at onboarding (the default branch);
+ * the type describes the establishment and does not change the inventory rules.
  */
 public enum BranchType {
-    BRANCH,
-    STORE,
-    WAREHOUSE
+    HEADQUARTERS,
+    OFFICE,
+    WAREHOUSE,
+    RETAIL_STORE,
+    DISTRIBUTION_CENTER,
+    FULFILLMENT_CENTER,
+    PICKUP_POINT
 }

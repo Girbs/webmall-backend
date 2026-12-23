@@ -115,7 +115,7 @@ public class CompanyService implements CompanyLookup {
 
     @Transactional
     public CompanyView updateCurrent(UpdateCompanyRequest request) {
-        CompanyContext context = accessPolicy.requirePermission(Permission.COMPANY_MANAGE);
+        CompanyContext context = accessPolicy.requireCompanyPermission(Permission.COMPANY_MANAGE);
         Company company = load(context.companyId());
         if (!request.version().equals(company.getVersion())) {
             throw new BusinessRuleException("The business profile was changed by someone else. Reload and retry.");

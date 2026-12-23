@@ -1,10 +1,9 @@
 package com.webmall.identity.service;
 
+import com.webmall.company.api.OwnerAccessProvider;
 import com.webmall.identity.domain.CompanyUser;
 import com.webmall.identity.repository.CompanyUserRepository;
-import com.webmall.company.api.OwnerAccessProvider;
 import com.webmall.shared.exception.NotFoundException;
-import com.webmall.shared.security.Role;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +38,7 @@ public class AccessLinkService implements OwnerAccessProvider {
     @Transactional(readOnly = true)
     public Optional<OwnerRef> findActiveOwnerByEmail(String email) {
         return users.findByUserEmailIgnoreCaseOrderByIdAsc(email).stream()
-                .filter(m -> m.isActive() && m.portalRole().filter(r -> r == Role.OWNER).isPresent())
+                .filter(m -> m.isActive() && m.isOwner())
                 .findFirst()
                 .map(m -> new OwnerRef(m.getUser().getId(), m.getCompanyId()));
     }

@@ -55,4 +55,24 @@ abstract class PortalApiTestSupport {
         }
         throw new IllegalStateException("No branch " + code);
     }
+
+    /** Id of the company role with this name, as the given user sees it. */
+    protected long roleId(String user, String name) throws Exception {
+        for (JsonNode role : fetch("/me/roles", user)) {
+            if (name.equals(role.get("name").asText())) {
+                return role.get("id").asLong();
+            }
+        }
+        throw new IllegalStateException("No role " + name);
+    }
+
+    /** Id of a global (standard) permission set, by its seeded name. */
+    protected long standardPermissionSetId(String user, String name) throws Exception {
+        for (JsonNode set : fetch("/me/permission-sets", user)) {
+            if (!set.get("custom").asBoolean() && name.equals(set.get("name").asText())) {
+                return set.get("id").asLong();
+            }
+        }
+        throw new IllegalStateException("No standard permission set " + name);
+    }
 }
