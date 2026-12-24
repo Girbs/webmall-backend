@@ -4,11 +4,12 @@ import com.webmall.branch.api.BranchLookup;
 import com.webmall.company.api.CompanyLookup;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.sales.api.OrderDtos.CheckoutRequest;
+import com.webmall.sales.api.OrderDtos.OrderView;
 import com.webmall.sales.api.OrderDtos.Quote;
 import com.webmall.sales.api.OrderDtos.QuoteRequest;
-import com.webmall.sales.api.OrderDtos.OrderView;
 import com.webmall.sales.api.PaymentDtos.RecordPaymentRequest;
 import com.webmall.sales.api.ShipmentDtos.ShipRequest;
+import com.webmall.sales.domain.SalesOrder;
 import com.webmall.sales.repository.SalesOrderRepository;
 import com.webmall.shared.exception.BusinessRuleException;
 import com.webmall.shared.security.AccessPolicy;
@@ -42,7 +43,7 @@ public class CheckoutService {
         return companyId;
     }
 
-    private com.webmall.sales.domain.SalesOrder prepare(Long companyId, QuoteRequest request) {
+    private SalesOrder prepare(Long companyId, QuoteRequest request) {
         Long branch = request.branchId();
         var company = companies.getView(companyId);
         if (!company.sellsInStore() || company.status() != CompanyStatus.ACTIVE

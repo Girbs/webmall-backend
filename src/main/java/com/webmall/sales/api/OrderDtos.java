@@ -24,7 +24,8 @@ public final class OrderDtos {
 
     public record OrderSummary(Long branchId, String currency, long orders, long pendingDispatch, long shipped,
                                long cancelled, long customers, BigDecimal orderValue, BigDecimal tax,
-                               BigDecimal previousValue, List<BigDecimal> dailyOrderValue) {
+                               BigDecimal previousValue, BigDecimal collected, BigDecimal outstanding,
+                               BigDecimal netOrderValue, List<BigDecimal> dailyOrderValue) {
     }
 
     public record QuoteRequest(@NotNull Long branchId, @NotEmpty @Size(max = 200)

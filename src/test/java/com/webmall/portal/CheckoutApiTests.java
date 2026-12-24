@@ -26,6 +26,8 @@ class CheckoutApiTests extends OrderTestSupport {
         String cart = """
                 {"branchId":%d,"lines":[{"productId":%d,"quantity":2}]}
                 """.formatted(branch, product);
+        mvc.perform(as(post(BASE + "/me/orders/quote"), STAFF, cart)).andExpect(status().isForbidden());
+        mvc.perform(as(post(url), STAFF, body.formatted(branch, amount, product))).andExpect(status().isForbidden());
         var quote = mvc.perform(as(post(BASE + "/me/orders/quote"), OWNER, cart)).andExpect(status().isOk()).andReturn();
         assertThat(json.readTree(quote.getResponse().getContentAsString()).get("total").decimalValue()).isEqualByComparingTo(amount);
         String request = body.formatted(branch, amount, product);

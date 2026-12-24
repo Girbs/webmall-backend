@@ -1,12 +1,13 @@
 package com.webmall.sales.web;
 
-import com.webmall.sales.api.OrderDtos.OrderView;
 import com.webmall.sales.api.OrderDtos.CheckoutRequest;
+import com.webmall.sales.api.OrderDtos.OrderSummary;
+import com.webmall.sales.api.OrderDtos.OrderView;
 import com.webmall.sales.api.OrderDtos.Quote;
 import com.webmall.sales.api.OrderDtos.QuoteRequest;
 import com.webmall.sales.service.CheckoutService;
-import jakarta.validation.Valid;
 import com.webmall.sales.service.OrderService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -41,7 +42,7 @@ public class OrderController {
     }
 
     @GetMapping("/summary")
-    public List<com.webmall.sales.api.OrderDtos.OrderSummary> summary(@RequestParam(required = false) Long branchId,
+    public List<OrderSummary> summary(@RequestParam(required = false) Long branchId,
                                                                     @RequestParam(defaultValue = "30") int days) {
         return orders.summary(branchId, days);
     }

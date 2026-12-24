@@ -2,11 +2,11 @@ package com.webmall.inventory.service;
 
 import com.webmall.branch.api.BranchLookup;
 import com.webmall.catalog.domain.Product;
+import com.webmall.catalog.service.ProductLookup;
+import com.webmall.catalog.service.SupplierLookup;
 import com.webmall.company.api.CompanyLookup;
 import com.webmall.company.api.CompanyView;
 import com.webmall.company.api.SaleAmounts;
-import com.webmall.catalog.service.ProductLookup;
-import com.webmall.catalog.service.SupplierLookup;
 import com.webmall.inventory.api.InventoryDtos.ReceptionLineRequest;
 import com.webmall.inventory.api.InventoryDtos.ReceptionLineView;
 import com.webmall.inventory.api.InventoryDtos.ReceptionRequest;

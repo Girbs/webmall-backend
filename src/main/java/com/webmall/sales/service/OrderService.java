@@ -2,12 +2,15 @@ package com.webmall.sales.service;
 
 import com.webmall.catalog.domain.Product;
 import com.webmall.catalog.service.ProductLookup;
-import com.webmall.identity.api.CustomerLookup;
 import com.webmall.identity.api.CustomerLookup.CustomerSummary;
+import com.webmall.identity.api.CustomerLookup;
+import com.webmall.sales.api.OrderDtos.OrderSummary;
 import com.webmall.sales.api.OrderDtos.OrderView;
 import com.webmall.sales.domain.OrderLine;
+import com.webmall.sales.domain.OrderStatus;
 import com.webmall.sales.domain.SalesOrder;
 import com.webmall.sales.repository.SalesOrderRepository;
+import com.webmall.shared.exception.BusinessRuleException;
 import com.webmall.shared.exception.ForbiddenException;
 import com.webmall.shared.exception.NotFoundException;
 import com.webmall.shared.security.AccessPolicy;
@@ -18,9 +21,6 @@ import com.webmall.shared.security.Permission;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.webmall.sales.api.OrderDtos.OrderSummary;
-import com.webmall.sales.domain.OrderStatus;
-import com.webmall.shared.exception.BusinessRuleException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -95,7 +95,8 @@ public class OrderService {
         if (branchId != null) accessPolicy.requireBranchPermission(Permission.ORDER_VIEW, branchId);
         Instant end = Instant.now();
         Instant start = end.minus(days, ChronoUnit.DAYS);
-        var facts = orders.performance(CompanyContextHolder.require().companyId(), branchId == null && scope.all(),
+        CompanyContext ctx = CompanyContextHolder.require();
+        var facts = orders.performance(ctx.companyId(), branchId == null && scope.all(),
                 branchId == null ? scope.branchIds() : Set.of(branchId), start.minus(days, ChronoUnit.DAYS), end);
         record Key(Long branch, String currency) {}
         var groups = facts.stream().collect(Collectors.groupingBy(r -> new Key(r.getBranchId(), r.getCurrency()),
@@ -104,6 +105,8 @@ public class OrderService {
             var daily = new ArrayList<>(Collections.nCopies(days, BigDecimal.ZERO));
             Set<Long> customers = new HashSet<>();
             long pending = 0, shipped = 0, cancelled = 0;
+            boolean paymentsVisible = ctx.can(Permission.PAYMENT_VIEW, entry.getKey().branch());
+            BigDecimal collected = BigDecimal.ZERO;
             BigDecimal tax = BigDecimal.ZERO, previous = BigDecimal.ZERO;
             for (var row : entry.getValue()) {
                 if (row.getPlacedAt().isBefore(start)) {
@@ -120,10 +123,12 @@ public class OrderService {
                 int day = (int) ChronoUnit.DAYS.between(start, row.getPlacedAt());
                 daily.set(day, daily.get(day).add(row.getTotal()));
                 tax = tax.add(row.getTaxTotal());
+                if (paymentsVisible && row.getCollected() != null) collected = collected.add(row.getCollected());
             }
+            BigDecimal gross = daily.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
             return new OrderSummary(entry.getKey().branch(), entry.getKey().currency(), pending + shipped, pending,
-                    shipped, cancelled, customers.size(), daily.stream().reduce(BigDecimal.ZERO, BigDecimal::add),
-                    tax, previous, daily);
+                    shipped, cancelled, customers.size(), gross, tax, previous, paymentsVisible ? collected : null,
+                    paymentsVisible ? gross.subtract(collected) : null, gross.subtract(tax), daily);
         }).toList();
     }
 

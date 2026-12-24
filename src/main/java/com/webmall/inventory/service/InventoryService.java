@@ -1,13 +1,13 @@
 package com.webmall.inventory.service;
 
 import com.webmall.catalog.domain.Product;
+import com.webmall.catalog.service.ProductLookup;
 import com.webmall.company.api.CompanyLookup;
 import com.webmall.company.api.CompanyView;
 import com.webmall.company.api.SaleAmounts;
-import com.webmall.catalog.service.ProductLookup;
+import com.webmall.inventory.api.InventoryDtos.InventorySummary;
 import com.webmall.inventory.api.InventoryDtos.LotView;
 import com.webmall.inventory.api.InventoryDtos.StockView;
-import com.webmall.inventory.api.InventoryDtos.InventorySummary;
 import com.webmall.inventory.domain.ReceptionLine;
 import com.webmall.shared.exception.ForbiddenException;
 import com.webmall.shared.security.AccessPolicy;
@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -71,32 +70,27 @@ public class InventoryService {
         balances.forEach(b -> productIds.add(b.lot().getProductId()));
         Map<Long, Product> byId = products.byIds(ctx.companyId(), productIds);
 
-        Map<String, BigDecimal[]> sums = new LinkedHashMap<>();
-        Map<String, ReceptionLine> sample = new LinkedHashMap<>();
-        for (LotBalance b : balances) {
-            ReceptionLine lot = b.lot();
-            String key = lot.getBranchId() + ":" + lot.getProductId();
-            BigDecimal[] total = sums.computeIfAbsent(key, k -> new BigDecimal[] {
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
-            total[0] = total[0].add(b.onHand());
-            total[1] = total[1].add(b.value());
-            BigDecimal pending = reserved.getOrDefault(lot.getId(), BigDecimal.ZERO);
-            total[2] = total[2].add(pending);
-            total[3] = total[3].add(pending.multiply(lot.getUnitCost()));
-            sample.putIfAbsent(key, lot);
-        }
-        return sums.entrySet().stream()
-                .filter(e -> includeEmpty || e.getValue()[0].signum() > 0)
-                .map(e -> {
-                    ReceptionLine lot = sample.get(e.getKey());
-                    Product product = byId.get(lot.getProductId());
-                    return new StockView(lot.getBranchId(), lot.getProductId(),
-                            product == null ? null : product.getSku(), product == null ? null : product.getName(),
-                            e.getValue()[0], e.getValue()[1], product == null ? null : product.getUnit().name(),
-                            e.getValue()[2], e.getValue()[0].add(e.getValue()[2]),
-                            e.getValue()[1].add(e.getValue()[3]),
-                            SaleAmounts.of(e.getValue()[0].multiply(product.getSalePrice()), company).net());
+        record Position(Long branchId, Long productId) {}
+        var groups = balances.stream().collect(java.util.stream.Collectors.groupingBy(
+                b -> new Position(b.lot().getBranchId(), b.lot().getProductId())));
+        return groups.entrySet().stream()
+                .map(entry -> {
+                    Product product = byId.get(entry.getKey().productId());
+                    BigDecimal available = BigDecimal.ZERO, cost = BigDecimal.ZERO;
+                    BigDecimal pending = BigDecimal.ZERO, pendingCost = BigDecimal.ZERO;
+                    for (LotBalance balance : entry.getValue()) {
+                        ReceptionLine lot = balance.lot();
+                        BigDecimal held = reserved.getOrDefault(lot.getId(), BigDecimal.ZERO);
+                        available = available.add(balance.onHand());
+                        cost = cost.add(balance.value());
+                        pending = pending.add(held);
+                        pendingCost = pendingCost.add(held.multiply(lot.getUnitCost()));
+                    }
+                    return new StockView(entry.getKey().branchId(), product.getId(), product.getSku(), product.getName(),
+                            available, cost, product.getUnit().name(), pending, available.add(pending), cost.add(pendingCost),
+                            SaleAmounts.of(available.multiply(product.getSalePrice()), company).net());
                 })
+                .filter(row -> includeEmpty || row.onHand().signum() > 0)
                 .sorted(Comparator.comparing(StockView::branchId).thenComparing(StockView::productName,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
