@@ -30,7 +30,7 @@ public class Payment extends AuditableEntity {
     private Long branchId;
     @Column(name = "order_id", nullable = false, updatable = false)
     private Long orderId;
-    @Column(name = "customer_id", nullable = false, updatable = false)
+    @Column(name = "customer_id", updatable = false)
     private Long customerId;
 
     @Column(nullable = false, length = 30, updatable = false)

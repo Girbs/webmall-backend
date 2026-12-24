@@ -50,6 +50,18 @@ class ShipmentApiTests extends OrderTestSupport {
         assertThat(first.get("lines")).hasSize(2);
         assertThat(fetch("/me/orders/" + id, OWNER).get("status").asText()).isEqualTo("PARTIALLY_SHIPPED");
 
+        JsonNode position = fetch("/me/inventory/stock?includeEmpty=true&branchId=" + branch, OWNER).get(0);
+        assertThat(position.get("reserved").decimalValue()).isEqualByComparingTo("3");
+        assertThat(position.get("physicalOnHand").decimalValue()).isEqualByComparingTo("5");
+        assertThat(position.get("physicalValue").decimalValue()).isEqualByComparingTo("10");
+        assertThat(position.get("expectedRevenue").decimalValue()).isEqualByComparingTo("10");
+
+        JsonNode lots = fetch("/me/inventory/lots?includeEmpty=true&branchId=" + branch, OWNER);
+        assertThat(lots.get(0).get("dispatched").decimalValue()).isEqualByComparingTo("3");
+        assertThat(lots.get(1).get("dispatched").decimalValue()).isEqualByComparingTo("2");
+        assertThat(lots.get(1).get("reserved").decimalValue()).isEqualByComparingTo("3");
+        assertThat(lots.get(1).get("received").decimalValue()).isEqualByComparingTo("7");
+
         // asking for more than is waiting is refused and ships nothing
         ship(OWNER, id, "{\"lines\":[{\"productId\":" + product + ",\"quantity\":4}]}", 409);
         // no lines means "everything still waiting": the last 3

@@ -11,6 +11,15 @@ import java.util.Map;
  */
 public interface LotOutflowSource {
 
+    enum Kind { ORDER, TRANSFER, DEFICIT }
+
+    Kind kind();
+
+    /** Units already deducted from availability but still awaiting dispatch. */
+    default Map<Long, BigDecimal> reservedByLot(Long companyId, Collection<Long> lotIds) {
+        return Map.of();
+    }
+
     /** Quantity that has left each of the given lots (lot id to quantity); lots with no outflow may be omitted. */
     Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds);
 }

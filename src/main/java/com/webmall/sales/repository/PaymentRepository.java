@@ -15,6 +15,14 @@ import java.util.Optional;
 /** Every finder is scoped to a company; the shopper side reaches payments through an order it owns. */
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
+    @Query("""
+            select p from Payment p where p.companyId = :company and p.receivedAt >= :start and p.receivedAt < :end
+              and (:allBranches = true or p.branchId in :branches)
+            """)
+    List<Payment> inPeriod(@Param("company") Long company, @Param("allBranches") boolean allBranches,
+                           @Param("branches") Collection<Long> branches, @Param("start") java.time.Instant start,
+                           @Param("end") java.time.Instant end);
+
     List<Payment> findByCompanyIdOrderByIdDesc(Long companyId);
 
     List<Payment> findByCompanyIdAndBranchIdInOrderByIdDesc(Long companyId, Collection<Long> branchIds);

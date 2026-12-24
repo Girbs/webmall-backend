@@ -24,6 +24,7 @@ final class OrderViews {
     }
 
     static ShippingAddress address(SalesOrder o) {
+        if (o.getCustomerAddressId() == null) return null;
         return new ShippingAddress(o.getShipRecipient(), o.getShipPhone(), o.getShipLine1(), o.getShipLine2(),
                 o.getShipCity(), o.getShipRegion(), o.getShipPostalCode(), o.getShipCountry());
     }

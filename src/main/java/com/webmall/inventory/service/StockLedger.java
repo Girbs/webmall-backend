@@ -33,6 +33,16 @@ public class StockLedger {
         this.outflowSources = outflowSources;
     }
 
+    Map<Long, BigDecimal> reservedByLot(Long companyId, List<LotBalance> balances) {
+        if (balances.isEmpty()) return Map.of();
+        List<Long> ids = balances.stream().map(b -> b.lot().getId()).toList();
+        Map<Long, BigDecimal> reserved = new HashMap<>();
+        for (LotOutflowSource source : outflowSources.orderedStream().toList()) {
+            source.reservedByLot(companyId, ids).forEach((id, qty) -> reserved.merge(id, qty, BigDecimal::add));
+        }
+        return reserved;
+    }
+
     /** Balances of the given lots (any company-scoped list). */
     @Transactional(readOnly = true)
     public List<LotBalance> balances(Long companyId, Collection<ReceptionLine> lots) {
@@ -40,13 +50,16 @@ public class StockLedger {
             return List.of();
         }
         List<Long> ids = lots.stream().map(ReceptionLine::getId).toList();
-        Map<Long, BigDecimal> out = new HashMap<>();
+        var out = new java.util.EnumMap<LotOutflowSource.Kind, Map<Long, BigDecimal>>(LotOutflowSource.Kind.class);
+        for (var kind : LotOutflowSource.Kind.values()) out.put(kind, new HashMap<>());
         for (LotOutflowSource source : outflowSources.orderedStream().toList()) {
-            source.outflowByLot(companyId, ids).forEach((lotId, quantity) -> out.merge(lotId, quantity, BigDecimal::add));
+            var quantities = out.get(source.kind());
+            source.outflowByLot(companyId, ids).forEach((id, quantity) -> quantities.merge(id, quantity, BigDecimal::add));
         }
-        return lots.stream()
-                .map(lot -> new LotBalance(lot, lot.getQuantityReceived().subtract(out.getOrDefault(lot.getId(), BigDecimal.ZERO))))
-                .toList();
+        return lots.stream().map(lot -> new LotBalance(lot,
+                out.get(LotOutflowSource.Kind.ORDER).getOrDefault(lot.getId(), BigDecimal.ZERO),
+                out.get(LotOutflowSource.Kind.TRANSFER).getOrDefault(lot.getId(), BigDecimal.ZERO),
+                out.get(LotOutflowSource.Kind.DEFICIT).getOrDefault(lot.getId(), BigDecimal.ZERO))).toList();
     }
 
     /** All posted lots of the company with their balance, oldest first. {@code branchIds} null means every branch. */

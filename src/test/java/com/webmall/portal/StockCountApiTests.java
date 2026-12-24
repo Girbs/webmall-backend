@@ -87,6 +87,10 @@ class StockCountApiTests extends PortalApiTestSupport {
         // what is left is the newest lot: 3 units at 2.00
         assertThat(onHand(OWNER, branch, product)).isEqualByComparingTo("3");
         assertThat(valueOf(OWNER, branch, product)).isEqualByComparingTo("6");
+        JsonNode lots = fetch("/me/inventory/lots?includeEmpty=true&branchId=" + branch, OWNER);
+        assertThat(lots.get(1).get("received").decimalValue()).isEqualByComparingTo("5");
+        assertThat(lots.get(1).get("deficit").decimalValue()).isEqualByComparingTo("2");
+        assertThat(lots.get(1).get("physicalOnHand").decimalValue()).isEqualByComparingTo("3");
         // and the branch can move stock again
         stockIn(OWNER, branch, product, "1", "1");
     }

@@ -38,22 +38,33 @@ public final class InventoryDtos {
     }
 
     public record ReceptionLineView(Long id, Long productId, Long supplierId, BigDecimal quantity, BigDecimal unitCost,
-                                    String lotCode, LocalDate expiryDate) {
+                                    String lotCode, LocalDate expiryDate, String sku, String productName, String unit,
+                                    BigDecimal salePrice, BigDecimal expectedRevenue, BigDecimal expectedTax,
+                                    BigDecimal expectedMargin) {
     }
 
     public record ReceptionView(Long id, String reference, Long branchId, ReceptionSource sourceType,
                                 ReceptionStatus status, Instant receivedAt, String notes,
-                                List<ReceptionLineView> lines, BigDecimal totalCost, Instant updatedAt, Long version) {
+                                List<ReceptionLineView> lines, BigDecimal totalCost, Instant updatedAt, Long version,
+                                BigDecimal expectedRevenue, BigDecimal expectedMargin) {
     }
 
     /** Stock of one lot: what came in, what is still on hand, and what is already promised or gone. */
     public record LotView(Long lotId, Long receptionId, String receptionReference, Long branchId, Long productId,
                           Long supplierId, String lotCode, LocalDate expiryDate, BigDecimal unitCost,
-                          BigDecimal received, BigDecimal onHand, Instant receivedAt) {
+                          BigDecimal received, BigDecimal onHand, Instant receivedAt, ReceptionSource source,
+                          String sku, String productName, String unit, BigDecimal salePrice, BigDecimal reserved,
+                          BigDecimal dispatched, BigDecimal transferred, BigDecimal deficit, BigDecimal physicalOnHand,
+                          BigDecimal expectedRevenue) {
     }
 
     /** Stock of one product in one branch, summed over its lots. */
+    public record InventorySummary(Long branchId, int positions, long unavailable, BigDecimal physicalValue,
+                                   BigDecimal availableValue, BigDecimal expectedRevenue) {
+    }
+
     public record StockView(Long branchId, Long productId, String sku, String productName, BigDecimal onHand,
-                            BigDecimal value) {
+                            BigDecimal value, String unit, BigDecimal reserved, BigDecimal physicalOnHand,
+                            BigDecimal physicalValue, BigDecimal expectedRevenue) {
     }
 }

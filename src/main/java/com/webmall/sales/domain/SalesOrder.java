@@ -31,13 +31,16 @@ public class SalesOrder extends AuditableEntity {
     private Long companyId;
     @Column(name = "branch_id", nullable = false, updatable = false)
     private Long branchId;
-    @Column(name = "customer_id", nullable = false, updatable = false)
+    @Column(name = "customer_id", updatable = false)
     private Long customerId;
 
     @Column(nullable = false, length = 30, updatable = false)
     private String reference;
     @Column(name = "client_reference", length = 60, updatable = false)
     private String clientReference;
+
+    @Column(name = "checkout_key", length = 60, updatable = false)
+    private String checkoutKey;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -56,23 +59,23 @@ public class SalesOrder extends AuditableEntity {
     @Column(nullable = false, precision = 19, scale = 4, updatable = false)
     private BigDecimal total;
 
-    @Column(name = "customer_address_id", nullable = false, updatable = false)
+    @Column(name = "customer_address_id", updatable = false)
     private Long customerAddressId;
-    @Column(name = "ship_recipient", nullable = false, length = 150, updatable = false)
+    @Column(name = "ship_recipient", length = 150, updatable = false)
     private String shipRecipient;
     @Column(name = "ship_phone", length = 40, updatable = false)
     private String shipPhone;
-    @Column(name = "ship_line1", nullable = false, length = 200, updatable = false)
+    @Column(name = "ship_line1", length = 200, updatable = false)
     private String shipLine1;
     @Column(name = "ship_line2", length = 200, updatable = false)
     private String shipLine2;
-    @Column(name = "ship_city", nullable = false, length = 100, updatable = false)
+    @Column(name = "ship_city", length = 100, updatable = false)
     private String shipCity;
     @Column(name = "ship_region", length = 100, updatable = false)
     private String shipRegion;
-    @Column(name = "ship_postal_code", nullable = false, length = 20, updatable = false)
+    @Column(name = "ship_postal_code", length = 20, updatable = false)
     private String shipPostalCode;
-    @Column(name = "ship_country", nullable = false, length = 2, updatable = false)
+    @Column(name = "ship_country", length = 2, updatable = false)
     private String shipCountry;
 
     @Column(length = 1000, updatable = false)

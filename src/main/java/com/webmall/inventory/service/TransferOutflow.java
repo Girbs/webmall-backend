@@ -20,6 +20,11 @@ public class TransferOutflow implements LotOutflowSource {
     }
 
     @Override
+    public Kind kind() {
+        return Kind.TRANSFER;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds) {
         Map<Long, BigDecimal> out = new HashMap<>();

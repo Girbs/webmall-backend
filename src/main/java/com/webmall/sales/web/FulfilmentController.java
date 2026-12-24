@@ -1,5 +1,6 @@
 package com.webmall.sales.web;
 
+import com.webmall.sales.api.PaymentDtos.CollectionSummary;
 import com.webmall.sales.api.PaymentDtos.PaymentView;
 import com.webmall.sales.api.PaymentDtos.RecordPaymentRequest;
 import com.webmall.sales.api.ShipmentDtos.ShipRequest;
@@ -50,6 +51,12 @@ public class FulfilmentController {
     @GetMapping("/payments")
     public List<PaymentView> payments() {
         return payments.list();
+    }
+
+    @GetMapping("/payments/summary")
+    public List<CollectionSummary> collections(@RequestParam(required = false) Long branchId,
+                                               @RequestParam(defaultValue = "30") int days) {
+        return payments.collections(branchId, days);
     }
 
     @GetMapping("/payments/{id}")

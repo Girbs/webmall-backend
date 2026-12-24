@@ -24,6 +24,21 @@ public class OrderOutflow implements LotOutflowSource {
     }
 
     @Override
+    public Kind kind() {
+        return Kind.ORDER;
+    }
+
+    @Override
+    public Map<Long, BigDecimal> reservedByLot(Long companyId, Collection<Long> lotIds) {
+        Map<Long, BigDecimal> reserved = new HashMap<>();
+        for (Object[] row : lines.pendingDispatch(companyId, lotIds)) {
+            BigDecimal shipped = row[2] == null ? BigDecimal.ZERO : (BigDecimal) row[2];
+            reserved.merge((Long) row[0], ((BigDecimal) row[1]).subtract(shipped), BigDecimal::add);
+        }
+        return reserved;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds) {
         Map<Long, BigDecimal> out = new HashMap<>();

@@ -4,6 +4,9 @@ import com.webmall.branch.api.BranchLookup;
 import com.webmall.catalog.domain.Product;
 import com.webmall.catalog.service.ProductLookup;
 import com.webmall.catalog.service.SupplierLookup;
+import com.webmall.company.api.CompanyLookup;
+import com.webmall.company.api.CompanyView;
+import com.webmall.company.api.SaleAmounts;
 import com.webmall.inventory.api.InventoryDtos.ReceptionLineRequest;
 import com.webmall.inventory.api.InventoryDtos.ReceptionLineView;
 import com.webmall.inventory.api.InventoryDtos.ReceptionRequest;
@@ -41,6 +44,7 @@ public class ReceptionService {
     private static final String PREFIX = "RCV";
 
     private final ReceptionRepository receptions;
+    private final CompanyLookup companies;
     private final ProductLookup products;
     private final SupplierLookup suppliers;
     private final BranchLookup branchLookup;
@@ -51,7 +55,8 @@ public class ReceptionService {
 
     public ReceptionService(ReceptionRepository receptions, ProductLookup products, SupplierLookup suppliers,
                             BranchLookup branchLookup, StockLedger ledger, BranchStockGuard guard,
-                            DocumentNumbers numbers, AccessPolicy accessPolicy) {
+                            DocumentNumbers numbers, AccessPolicy accessPolicy, CompanyLookup companies) {
+        this.companies = companies;
         this.receptions = receptions;
         this.products = products;
         this.suppliers = suppliers;
@@ -69,7 +74,11 @@ public class ReceptionService {
         List<Reception> found = scope.all()
                 ? receptions.findByCompanyIdOrderByReceivedAtDescIdDesc(ctx.companyId())
                 : receptions.findByCompanyIdAndBranchIdInOrderByReceivedAtDescIdDesc(ctx.companyId(), scope.branchIds());
-        return found.stream().map(ReceptionService::toView).toList();
+        if (found.isEmpty()) return List.of();
+        CompanyView company = companies.getView(ctx.companyId());
+        var catalog = products.byIds(ctx.companyId(), found.stream().flatMap(r -> r.getLines().stream())
+                .map(ReceptionLine::getProductId).distinct().toList());
+        return found.stream().map(r -> toView(r, company, catalog)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -213,16 +222,24 @@ public class ReceptionService {
         }
     }
 
-    static ReceptionView toView(Reception r) {
-        List<ReceptionLineView> lines = r.getLines().stream()
-                .map(l -> new ReceptionLineView(l.getId(), l.getProductId(), l.getSupplierId(), l.getQuantityReceived(),
-                        l.getUnitCost(), l.getLotCode(), l.getExpiryDate()))
-                .toList();
-        BigDecimal total = r.getLines().stream()
-                .map(l -> l.getQuantityReceived().multiply(l.getUnitCost()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    private ReceptionView toView(Reception r) {
+        var catalog = products.byIds(r.getCompanyId(), r.getLines().stream().map(ReceptionLine::getProductId).toList());
+        return toView(r, companies.getView(r.getCompanyId()), catalog);
+    }
+
+    /** Projection on original document quantities at current prices, independent of subsequent stock movements. */
+    private static ReceptionView toView(Reception r, CompanyView company, java.util.Map<Long, Product> catalog) {
+        var lines = r.getLines().stream().map(l -> {
+            Product p = catalog.get(l.getProductId());
+            BigDecimal quantity = l.getQuantityReceived();
+            var projection = SaleAmounts.of(quantity.multiply(p.getSalePrice()), company);
+            return new ReceptionLineView(l.getId(), l.getProductId(), l.getSupplierId(), quantity, l.getUnitCost(),
+                    l.getLotCode(), l.getExpiryDate(), p.getSku(), p.getName(), p.getUnit().name(), p.getSalePrice(),
+                    projection.net(), projection.tax(), projection.net().subtract(quantity.multiply(l.getUnitCost())));
+        }).toList();
+        BigDecimal cost = lines.stream().map(l -> l.quantity().multiply(l.unitCost())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal net = lines.stream().map(ReceptionLineView::expectedRevenue).reduce(BigDecimal.ZERO, BigDecimal::add);
         return new ReceptionView(r.getId(), r.getReference(), r.getBranchId(), r.getSourceType(), r.getStatus(),
-                r.getReceivedAt(), r.getNotes(), lines, total, r.getUpdatedAt(), r.getVersion());
+                r.getReceivedAt(), r.getNotes(), lines, cost, r.getUpdatedAt(), r.getVersion(), net, net.subtract(cost));
     }
 }
-
