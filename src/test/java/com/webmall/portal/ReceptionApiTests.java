@@ -123,6 +123,8 @@ class ReceptionApiTests extends PortalApiTestSupport {
         long soloBranch = defaultBranchId(SOLO);
         long ownerProduct = newProduct(OWNER, "UNIT");
         long soloProduct = newProduct(SOLO, "UNIT");
+        String countSql = "select count(*) from reception where branch_id = ?";
+        Integer before = jdbc.queryForObject(countSql, Integer.class, soloBranch);
         // the owner's product in the solo company's branch, and the other way round
         mvc.perform(as(post(BASE + "/me/receptions"), SOLO, receptionBody(soloBranch, ownerProduct, "1", "1")))
                 .andExpect(status().isNotFound());
@@ -133,9 +135,7 @@ class ReceptionApiTests extends PortalApiTestSupport {
                 select count(*) from reception r join branch b on b.id = r.branch_id
                 where b.id = ? and r.company_id <> b.company_id""", Integer.class, soloBranch);
         assertThat(foreign).isZero();
-        Integer soloReceptions = jdbc.queryForObject("select count(*) from reception where branch_id = ?", Integer.class,
-                soloBranch);
-        assertThat(soloReceptions).isZero();
+        assertThat(jdbc.queryForObject(countSql, Integer.class, soloBranch)).isEqualTo(before);
         assertThat(fetch("/me/inventory/lots", OWNER).toString()).doesNotContain("\"productId\":" + soloProduct + ",");
     }
 

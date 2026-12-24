@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -47,7 +48,8 @@ public class InventorySnapshotService {
         var snapshot = new InventorySnapshot();
         snapshot.setCompanyId(company);
         snapshot.setBranchId(branch);
-        snapshot.setTakenAt(Instant.now());
+        // Match database precision so the count response and subsequent snapshot reads agree.
+        snapshot.setTakenAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
         var balances = ledger.postedLots(company, Set.of(branch));
         var reserved = ledger.reservedByLot(company, balances);
         for (var balance : balances) {
