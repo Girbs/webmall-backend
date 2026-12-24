@@ -34,6 +34,7 @@ class InventorySnapshotApiTests extends OrderTestSupport {
         assertThat(list.at("/0/cost").decimalValue()).isEqualByComparingTo("26");
         assertThat(list.at("/0/retail").decimalValue()).isEqualByComparingTo("70");
         var original = fetch(PATH + "/" + id, OWNER);
+        assertThat(original.get("branchId").asLong()).isEqualTo(branch);
         assertThat(original.get("lines")).hasSize(2);
         for (var line : original.get("lines")) {
             assertThat(line.get("physical").decimalValue()).isEqualByComparingTo(line.get("reserved").decimalValue());
@@ -45,6 +46,10 @@ class InventorySnapshotApiTests extends OrderTestSupport {
         assertThat(count.at("/items/0/systemQuantity").decimalValue()).isEqualByComparingTo("10");
         assertThat(count.at("/items/0/countedQuantity").isNull()).isTrue();
         var auto = fetch(PATH + "/" + count.get("snapshotId").asLong(), OWNER);
+        assertThat(count.get("branchId").asLong()).isEqualTo(branch);
+        assertThat(auto.get("branchId").asLong()).isEqualTo(branch);
+        assertThat(fetch("/me/stock-counts/" + count.get("id").asLong(), OWNER).get("snapshotId"))
+                .isEqualTo(auto.get("id"));
         assertThat(auto.get("takenAt")).isEqualTo(count.get("snapshotTakenAt"));
         assertThat(auto.get("lines")).hasSize(2);
         var recorded = recordCount(OWNER, count.get("id").asLong(), countedBody(product, "0"));
