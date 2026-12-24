@@ -1,6 +1,7 @@
 package com.webmall.sales.service;
 
 import com.webmall.company.domain.Company;
+import com.webmall.sales.domain.OrderStatus;
 import com.webmall.sales.repository.SalesOrderRepository;
 import com.webmall.shared.exception.BusinessRuleException;
 import com.webmall.shared.exception.ForbiddenException;
@@ -27,10 +28,12 @@ public class DashboardService {
         this.orders = orders;
     }
 
-    public record Sales(String currency, List<BigDecimal> daily, BigDecimal previous, long count) {}
+    public record Sales(String currency, List<BigDecimal> daily, BigDecimal previous, long count,
+                        List<BigDecimal> net, List<BigDecimal> profit, BigDecimal previousNet, BigDecimal previousProfit) {}
+    public record Pipeline(Map<OrderStatus, Long> statuses, List<Long> volume, Long unpaid, Long unpaidReserved) {}
     public record Dashboard(ZoneId zone, LocalDate start, Instant from, Instant end, List<Sales> sales, List<Sales> paid,
                             List<SalesOrderRepository.Outstanding> outstanding,
-                            Long dispatch, Long drafts, Long counts, Long activeProducts) {}
+                            Pipeline pipeline, Long dispatch, Long drafts, Long counts, Long activeProducts) {}
 
     private record Scope(boolean all, Set<Long> ids) {
         boolean visible() { return all || !ids.isEmpty(); }
@@ -82,12 +85,32 @@ public class DashboardService {
                 payments.visible() ? sales(false, company, payments, start, days, now, previousStart, previousEnd) : null,
                 both.visible() ? sales(true, company, both, start, days, now, previousStart, previousEnd) : null,
                 both.visible() ? orders.outstanding(company, both.all, both.ids) : null,
+                pipeline(ctx, scope(ctx, branch, ORDER_VIEW), both.visible(), start, days, now),
                 count(company, scope(ctx, branch, ORDER_VIEW), "SalesOrder", "in (PLACED, PARTIALLY_SHIPPED)"),
                 count(company, scope(ctx, branch, RECEPTION_VIEW), "Reception", "= DRAFT"),
                 count(company, scope(ctx, branch, STOCK_COUNT_VIEW), "StockCount", "= OPEN"),
                 ctx.can(PRODUCT_VIEW) ? em.createQuery(
                         "select count(p) from Product p where p.companyId = :company and p.status = ACTIVE", Long.class)
                         .setParameter("company", company).getSingleResult() : null);
+    }
+
+    private Pipeline pipeline(CompanyContext ctx, Scope scope, boolean payments, LocalDate start, int days, ZonedDateTime now) {
+        if (!scope.visible()) return null;
+        var statuses = new EnumMap<OrderStatus, Long>(OrderStatus.class);
+        var volume = new ArrayList<>(Collections.nCopies(days, 0L));
+        long unpaid = 0, reserved = 0;
+        for (var order : orders.performance(ctx.companyId(), scope.all, scope.ids,
+                start.atStartOfDay(now.getZone()).toInstant(), now.toInstant())) {
+            statuses.merge(order.getStatus(), 1L, Long::sum);
+            int day = (int) (order.getPlacedAt().atZone(now.getZone()).toLocalDate().toEpochDay() - start.toEpochDay());
+            volume.set(day, volume.get(day) + 1);
+            if (ctx.can(PAYMENT_VIEW, order.getBranchId()) && order.getStatus() != OrderStatus.CANCELLED
+                    && order.getTotal().compareTo(Objects.requireNonNullElse(order.getCollected(), BigDecimal.ZERO)) > 0) {
+                unpaid++;
+                if (order.getStatus() == OrderStatus.PLACED) reserved++;
+            }
+        }
+        return new Pipeline(statuses, volume, payments ? unpaid : null, payments ? reserved : null);
     }
 
     private Long count(Long company, Scope scope, String entity, String condition) {
@@ -104,13 +127,15 @@ public class DashboardService {
         // Use the final non-voided receipt to date a fully paid order. Earlier installments
         // still contribute to settlement even when received before the comparison window.
         String query = paid ? """
-                select o.currency, max(p.receivedAt), o.total from SalesOrder o
+                select o.currency, max(p.receivedAt), o.total, o.total - o.taxTotal,
+                       (select sum(l.unitCost * l.quantity) from OrderLine l where l.order.id = o.id)
+                from SalesOrder o
                 join Payment p on p.companyId = o.companyId and p.branchId = o.branchId and p.orderId = o.id
                 where o.companyId = :company and (:all = true or o.branchId in :ids)
                   and o.status <> CANCELLED and p.status = RECEIVED
                   and o.id in (select recent.orderId from Payment recent where recent.companyId = :company
                     and recent.status = RECEIVED and recent.receivedAt >= :previous and recent.receivedAt < :end)
-                group by o.id, o.currency, o.total
+                group by o.id, o.currency, o.total, o.taxTotal
                 having sum(p.amount) = o.total and
                   ((max(p.receivedAt) >= :from and max(p.receivedAt) < :end)
                   or (max(p.receivedAt) >= :previous and max(p.receivedAt) < :until))
@@ -129,14 +154,25 @@ public class DashboardService {
                 String currency = (String) row[0];
                 Instant at = (Instant) row[1];
                 BigDecimal amount = (BigDecimal) row[2];
+                BigDecimal net = paid ? (BigDecimal) row[3] : BigDecimal.ZERO;
+                BigDecimal profit = paid ? net.subtract((BigDecimal) row[4]) : BigDecimal.ZERO;
                 Sales s = totals.computeIfAbsent(currency, c ->
-                        new Sales(c, new ArrayList<>(Collections.nCopies(days, BigDecimal.ZERO)), BigDecimal.ZERO, 0));
+                        new Sales(c, new ArrayList<>(Collections.nCopies(days, BigDecimal.ZERO)), BigDecimal.ZERO, 0,
+                                paid ? new ArrayList<>(Collections.nCopies(days, BigDecimal.ZERO)) : null,
+                                paid ? new ArrayList<>(Collections.nCopies(days, BigDecimal.ZERO)) : null,
+                                BigDecimal.ZERO, BigDecimal.ZERO));
                 if (at.isBefore(from)) {
-                    totals.put(currency, new Sales(currency, s.daily, s.previous.add(amount), s.count));
+                    totals.put(currency, new Sales(currency, s.daily, s.previous.add(amount), s.count,
+                            s.net, s.profit, s.previousNet.add(net), s.previousProfit.add(profit)));
                 } else {
                     int index = (int) (at.atZone(now.getZone()).toLocalDate().toEpochDay() - start.toEpochDay());
                     s.daily.set(index, s.daily.get(index).add(amount));
-                    totals.put(currency, new Sales(currency, s.daily, s.previous, s.count + 1));
+                    if (paid) {
+                        s.net.set(index, s.net.get(index).add(net));
+                        s.profit.set(index, s.profit.get(index).add(profit));
+                    }
+                    totals.put(currency, new Sales(currency, s.daily, s.previous, s.count + 1,
+                            s.net, s.profit, s.previousNet, s.previousProfit));
                 }
             });
         }

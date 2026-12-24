@@ -88,6 +88,11 @@ class PaymentApiTests extends OrderTestSupport {
         pay(OWNER, id, payBody("CASH", "40", null), 201);
         var settled = fetch("/me/dashboard?period=today&branchId=" + first.get("branchId").asLong(), OWNER);
         assertThat(settled.at("/paid/0/daily/0").decimalValue()).isEqualByComparingTo(total);
+        assertThat(dashboard.at("/pipeline/unpaidReserved").asLong()).isOne();
+        assertThat(settled.at("/pipeline/unpaid").asLong()).isZero();
+        var net = total.subtract(fetch("/me/orders/" + id, OWNER).get("taxTotal").decimalValue());
+        assertThat(settled.at("/paid/0/net/0").decimalValue()).isEqualByComparingTo(net);
+        assertThat(settled.at("/paid/0/profit/0").decimalValue()).isEqualByComparingTo(net.subtract(BigDecimal.valueOf(20)));
         assertThat(settled.at("/paid/0/count").asLong()).isOne();
         assertThat(settled.at("/sales/0/count").asLong()).isEqualTo(2);
         assertThat(settled.get("outstanding").size()).isZero();
