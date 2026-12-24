@@ -57,6 +57,18 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
+    public List<OrderView> unpaid() {
+        CompanyContext ctx = CompanyContextHolder.require();
+        var scope = accessPolicy.branchScope(Permission.ORDER_VIEW);
+        var payments = accessPolicy.branchScope(Permission.PAYMENT_VIEW);
+        var branches = scope.all() ? payments.branchIds() : scope.branchIds().stream()
+                .filter(payments::contains).collect(Collectors.toSet());
+        boolean all = scope.all() && payments.all();
+        if (!all && branches.isEmpty()) return List.of();
+        return views(ctx.companyId(), orders.unpaid(ctx.companyId(), all, branches));
+    }
+
+    @Transactional(readOnly = true)
     public List<OrderView> list() {
         CompanyContext ctx = CompanyContextHolder.require();
         BranchScope scope = accessPolicy.branchScope(Permission.ORDER_VIEW);
