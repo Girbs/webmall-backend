@@ -71,11 +71,26 @@ class PaymentApiTests extends OrderTestSupport {
         JsonNode summary = fetch("/me/payments/summary?days=30&branchId=" + first.get("branchId").asLong(), OWNER).get(0);
         assertThat(summary.get("collected").decimalValue()).isEqualByComparingTo(total.subtract(BigDecimal.valueOf(40)));
         assertThat(summary.get("voidedAmount").decimalValue()).isEqualByComparingTo("40");
+        var dashboard = fetch("/me/dashboard?branchId=" + first.get("branchId").asLong(), OWNER);
+        assertThat(dashboard.at("/outstanding/0/amount").decimalValue()).isEqualByComparingTo("40");
+        assertThat(dashboard.at("/sales/0/count").asLong()).isEqualTo(1);
+        var otherCompany = fetch("/me/dashboard?branchId=" + first.get("branchId").asLong(), SOLO);
+        assertThat(otherCompany.get("sales").size()).isZero();
+        assertThat(otherCompany.get("outstanding").size()).isZero();
+        assertThat(otherCompany.get("dispatch").asLong()).isZero();
+        assertThat(dashboard.get("paid").size()).isZero();
+        assertThat(dashboard.get("dispatch").asLong()).isEqualTo(1);
+        assertThat(fetch("/me/orders?unpaid=true", OWNER).get(0).get("id").asLong()).isEqualTo(id);
         var sales = fetch("/me/orders/summary?days=30&branchId=" + first.get("branchId").asLong(), OWNER).get(0);
         assertThat(sales.get("outstanding").decimalValue()).isEqualByComparingTo("40");
         assertThat(sales.get("orderValue").decimalValue()).isEqualByComparingTo(total);
         assertThat(sales.get("collected").decimalValue()).isEqualByComparingTo(total.subtract(BigDecimal.valueOf(40)));
         pay(OWNER, id, payBody("CASH", "40", null), 201);
+        var settled = fetch("/me/dashboard?period=today&branchId=" + first.get("branchId").asLong(), OWNER);
+        assertThat(settled.at("/paid/0/daily/0").decimalValue()).isEqualByComparingTo(total);
+        assertThat(settled.at("/paid/0/count").asLong()).isOne();
+        assertThat(settled.at("/sales/0/count").asLong()).isEqualTo(2);
+        assertThat(settled.get("outstanding").size()).isZero();
         assertThat(payStatus(OWNER, id, payBody("CASH", "0.01", null))).isEqualTo(409);
     }
 

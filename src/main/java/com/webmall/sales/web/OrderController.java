@@ -37,8 +37,8 @@ public class OrderController {
     }
 
     @GetMapping
-    public List<OrderView> list() {
-        return orders.list();
+    public List<OrderView> list(@RequestParam(defaultValue = "false") boolean unpaid) {
+        return unpaid ? orders.unpaid() : orders.list();
     }
 
     @GetMapping("/summary")

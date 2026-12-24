@@ -19,6 +19,30 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
     Optional<SalesOrder> findByCompanyIdAndBranchIdAndCheckoutKey(Long companyId, Long branchId, String checkoutKey);
 
+    String BALANCE = """
+            o.total - coalesce((select sum(p.amount) from Payment p where p.companyId = o.companyId
+              and p.branchId = o.branchId and p.orderId = o.id and p.status = com.webmall.sales.domain.PaymentStatus.RECEIVED), 0)
+            """;
+    String DUE = """
+            from SalesOrder o where o.companyId = :company and (:allBranches = true or o.branchId in :branches)
+              and o.status <> com.webmall.sales.domain.OrderStatus.CANCELLED and
+            """ + BALANCE + " > 0 ";
+
+    interface Outstanding {
+        String getCurrency();
+        Long getOrders();
+        java.math.BigDecimal getAmount();
+    }
+
+    @Query("select o.currency as currency, count(o) as orders, sum(" + BALANCE + ") as amount "
+            + DUE + "group by o.currency order by o.currency")
+    List<Outstanding> outstanding(@Param("company") Long company, @Param("allBranches") boolean allBranches,
+                                  @Param("branches") Collection<Long> branches);
+
+    @Query("select o " + DUE + "order by o.id desc")
+    List<SalesOrder> unpaid(@Param("company") Long company, @Param("allBranches") boolean allBranches,
+                            @Param("branches") Collection<Long> branches);
+
     interface OrderFact {
         Long getBranchId();
         Long getCustomerId();
