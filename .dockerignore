@@ -39,3 +39,6 @@ docker-compose*.yml
 
 # Documentation
 docs/
+
+# Never send the local merchant demo store as build context.
+.merchant-demo/
