@@ -4,6 +4,7 @@ import com.webmall.catalog.domain.Product;
 import com.webmall.catalog.service.ProductLookup;
 import com.webmall.inventory.api.InventoryDtos.LotView;
 import com.webmall.inventory.api.InventoryDtos.StockView;
+import com.webmall.inventory.api.InventoryDtos.InventorySummary;
 import com.webmall.inventory.domain.ReceptionLine;
 import com.webmall.shared.exception.ForbiddenException;
 import com.webmall.shared.security.AccessPolicy;
@@ -44,17 +45,21 @@ public class InventoryService {
     @Transactional(readOnly = true)
     public List<LotView> lots(Long branchId, boolean includeEmpty) {
         CompanyContext ctx = CompanyContextHolder.require();
-        return balances(ctx, branchId).stream()
-                .filter(b -> includeEmpty || !b.isEmpty())
-                .map(b -> toLotView(b))
+        var lots = balances(ctx, branchId).stream().filter(b -> includeEmpty || !b.isEmpty()).toList();
+        var reserved = ledger.reservedByLot(ctx.companyId(), lots);
+        var catalog = products.byIds(ctx.companyId(), lots.stream().map(b -> b.lot().getProductId()).distinct().toList());
+        return lots.stream()
+                .map(b -> toLotView(b, catalog.get(b.lot().getProductId()),
+                        reserved.getOrDefault(b.lot().getId(), BigDecimal.ZERO)))
                 .toList();
     }
 
-    /** Stock on hand per branch and product, summed over the lots; products with nothing left are omitted. */
+    /** Legacy onHand is available stock. Physical stock includes unshipped reservations even on depleted lots. */
     @Transactional(readOnly = true)
-    public List<StockView> stock(Long branchId) {
+    public List<StockView> stock(Long branchId, boolean includeEmpty) {
         CompanyContext ctx = CompanyContextHolder.require();
-        List<LotBalance> balances = balances(ctx, branchId).stream().filter(b -> !b.isEmpty()).toList();
+        List<LotBalance> balances = balances(ctx, branchId);
+        Map<Long, BigDecimal> reserved = ledger.reservedByLot(ctx.companyId(), balances);
         Set<Long> productIds = new HashSet<>();
         balances.forEach(b -> productIds.add(b.lot().getProductId()));
         Map<Long, Product> byId = products.byIds(ctx.companyId(), productIds);
@@ -64,22 +69,43 @@ public class InventoryService {
         for (LotBalance b : balances) {
             ReceptionLine lot = b.lot();
             String key = lot.getBranchId() + ":" + lot.getProductId();
-            BigDecimal[] total = sums.computeIfAbsent(key, k -> new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal[] total = sums.computeIfAbsent(key, k -> new BigDecimal[] {
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
             total[0] = total[0].add(b.onHand());
             total[1] = total[1].add(b.value());
+            BigDecimal pending = reserved.getOrDefault(lot.getId(), BigDecimal.ZERO);
+            total[2] = total[2].add(pending);
+            total[3] = total[3].add(pending.multiply(lot.getUnitCost()));
             sample.putIfAbsent(key, lot);
         }
         return sums.entrySet().stream()
+                .filter(e -> includeEmpty || e.getValue()[0].signum() > 0)
                 .map(e -> {
                     ReceptionLine lot = sample.get(e.getKey());
                     Product product = byId.get(lot.getProductId());
                     return new StockView(lot.getBranchId(), lot.getProductId(),
                             product == null ? null : product.getSku(), product == null ? null : product.getName(),
-                            e.getValue()[0], e.getValue()[1]);
+                            e.getValue()[0], e.getValue()[1], product == null ? null : product.getUnit().name(),
+                            e.getValue()[2], e.getValue()[0].add(e.getValue()[2]),
+                            e.getValue()[1].add(e.getValue()[3]),
+                            product == null ? null : e.getValue()[0].multiply(product.getSalePrice()));
                 })
                 .sorted(Comparator.comparing(StockView::branchId).thenComparing(StockView::productName,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<InventorySummary> summary(Long branchId) {
+        var groups = stock(branchId, true).stream().collect(java.util.stream.Collectors.groupingBy(StockView::branchId));
+        return groups.entrySet().stream().map(entry -> {
+            List<StockView> rows = entry.getValue();
+            return new InventorySummary(entry.getKey(), rows.size(),
+                    rows.stream().filter(r -> r.onHand().signum() == 0).count(),
+                    rows.stream().map(StockView::physicalValue).reduce(BigDecimal.ZERO, BigDecimal::add),
+                    rows.stream().map(StockView::value).reduce(BigDecimal.ZERO, BigDecimal::add),
+                    rows.stream().map(StockView::expectedRevenue).reduce(BigDecimal.ZERO, BigDecimal::add));
+        }).sorted(Comparator.comparing(InventorySummary::branchId)).toList();
     }
 
     private List<LotBalance> balances(CompanyContext ctx, Long branchId) {
@@ -93,10 +119,13 @@ public class InventoryService {
         return ledger.postedLots(ctx.companyId(), scope.all() ? null : scope.branchIds());
     }
 
-    private static LotView toLotView(LotBalance b) {
+    private static LotView toLotView(LotBalance b, Product product, BigDecimal reserved) {
         ReceptionLine lot = b.lot();
         return new LotView(lot.getId(), lot.getReception().getId(), lot.getReception().getReference(), lot.getBranchId(),
                 lot.getProductId(), lot.getSupplierId(), lot.getLotCode(), lot.getExpiryDate(), lot.getUnitCost(),
-                lot.getQuantityReceived(), b.onHand(), lot.getReception().getReceivedAt());
+                lot.getQuantityReceived(), b.onHand(), lot.getReception().getReceivedAt(), lot.getReception().getSourceType(),
+                product.getSku(), product.getName(), product.getUnit().name(), product.getSalePrice(), reserved,
+                b.orders().subtract(reserved), b.transferred(), b.deficit(), b.onHand().add(reserved),
+                b.onHand().multiply(product.getSalePrice()));
     }
 }

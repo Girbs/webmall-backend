@@ -20,6 +20,11 @@ public class AdjustmentOutflow implements LotOutflowSource {
     }
 
     @Override
+    public Kind kind() {
+        return Kind.DEFICIT;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds) {
         Map<Long, BigDecimal> out = new HashMap<>();

@@ -1,5 +1,6 @@
 package com.webmall.sales.service;
 
+import com.webmall.sales.api.PaymentDtos.CollectionSummary;
 import com.webmall.sales.api.PaymentDtos.PaymentView;
 import com.webmall.sales.api.PaymentDtos.RecordPaymentRequest;
 import com.webmall.sales.domain.OrderStatus;
@@ -23,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.TreeMap;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -60,6 +63,35 @@ public class PaymentService {
                 ? payments.findByCompanyIdOrderByIdDesc(ctx.companyId())
                 : payments.findByCompanyIdAndBranchIdInOrderByIdDesc(ctx.companyId(), scope.branchIds());
         return found.stream().map(PaymentService::toView).toList();
+    }
+
+    /** Rolling periods by receipt timestamp, excluding subsequently voided payments from both periods. */
+    @Transactional(readOnly = true)
+    public List<CollectionSummary> collections(Long branchId, int days) {
+        if (days != 7 && days != 30 && days != 90) {
+            throw new BusinessRuleException("Choose a 7, 30 or 90 day period");
+        }
+        if (branchId != null) accessPolicy.requireBranchPermission(Permission.PAYMENT_VIEW, branchId);
+        Instant end = Instant.now();
+        Instant start = end.minus(days, ChronoUnit.DAYS);
+        Instant previous = start.minus(days, ChronoUnit.DAYS);
+        var totals = new TreeMap<String, CollectionSummary>();
+        for (PaymentView p : list()) {
+            if (branchId != null && !branchId.equals(p.branchId())) continue;
+            if (p.receivedAt().isBefore(previous) || p.receivedAt().isAfter(end)) continue;
+            boolean current = !p.receivedAt().isBefore(start);
+            boolean received = p.status() == PaymentStatus.RECEIVED;
+            if (!current && !received) continue;
+            CollectionSummary t = totals.computeIfAbsent(p.currency(), currency ->
+                    new CollectionSummary(currency, 0, BigDecimal.ZERO, BigDecimal.ZERO, 0, BigDecimal.ZERO));
+            totals.put(p.currency(), new CollectionSummary(p.currency(),
+                    t.receipts() + (current && received ? 1 : 0),
+                    current && received ? t.collected().add(p.amount()) : t.collected(),
+                    !current ? t.previous().add(p.amount()) : t.previous(),
+                    t.voided() + (received ? 0 : 1),
+                    received ? t.voidedAmount() : t.voidedAmount().add(p.amount())));
+        }
+        return List.copyOf(totals.values());
     }
 
     @Transactional(readOnly = true)

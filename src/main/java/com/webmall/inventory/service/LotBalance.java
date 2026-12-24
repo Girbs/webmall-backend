@@ -5,14 +5,18 @@ import com.webmall.inventory.domain.ReceptionLine;
 import java.math.BigDecimal;
 
 /** One posted lot with what is still on hand, calculated by {@link StockLedger}. */
-public record LotBalance(ReceptionLine lot, BigDecimal onHand) {
+public record LotBalance(ReceptionLine lot, BigDecimal orders, BigDecimal transferred, BigDecimal deficit) {
+
+    public BigDecimal onHand() {
+        return lot.getQuantityReceived().subtract(orders).subtract(transferred).subtract(deficit);
+    }
 
     public boolean isEmpty() {
-        return onHand.signum() <= 0;
+        return onHand().signum() <= 0;
     }
 
     /** Value of what is left at the lot's cost. */
     public BigDecimal value() {
-        return onHand.multiply(lot.getUnitCost());
+        return onHand().multiply(lot.getUnitCost());
     }
 }

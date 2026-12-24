@@ -1,6 +1,8 @@
 package com.webmall.sales.api;
 
 import com.webmall.sales.domain.OrderStatus;
+import com.webmall.sales.domain.PaymentMethod;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotEmpty;
@@ -18,6 +20,24 @@ import java.util.List;
 public final class OrderDtos {
 
     private OrderDtos() {
+    }
+
+    public record OrderSummary(Long branchId, String currency, long orders, long pendingDispatch, long shipped,
+                               long cancelled, long customers, BigDecimal orderValue, BigDecimal tax,
+                               BigDecimal previousValue, List<BigDecimal> dailyOrderValue) {
+    }
+
+    public record QuoteRequest(@NotNull Long branchId, @NotEmpty @Size(max = 200)
+                               List<@NotNull @Valid OrderLineRequest> lines) {
+    }
+
+    public record Quote(String currency, BigDecimal subtotal, BigDecimal tax, BigDecimal total, boolean pricesIncludeTax) {
+    }
+
+    public record CheckoutRequest(@NotNull Long branchId, @NotBlank @Size(max = 60) String key,
+                                  @NotNull PaymentMethod method, @NotNull @DecimalMin("0.01") BigDecimal amount,
+                                  @NotNull @Size(min = 3, max = 3) String currency,
+                                  @NotEmpty @Size(max = 200) List<@NotNull @Valid OrderLineRequest> lines) {
     }
 
     public record OrderLineRequest(

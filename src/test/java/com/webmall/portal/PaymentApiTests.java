@@ -68,6 +68,9 @@ class PaymentApiTests extends OrderTestSupport {
         mvc.perform(as(post(BASE + "/me/payments/" + first.get("id").asLong() + "/void"), OWNER, ""))
                 .andExpect(status().isOk());
         assertThat(fetch("/me/payments/" + first.get("id").asLong(), OWNER).get("status").asText()).isEqualTo("VOIDED");
+        JsonNode summary = fetch("/me/payments/summary?days=30&branchId=" + first.get("branchId").asLong(), OWNER).get(0);
+        assertThat(summary.get("collected").decimalValue()).isEqualByComparingTo(total.subtract(BigDecimal.valueOf(40)));
+        assertThat(summary.get("voidedAmount").decimalValue()).isEqualByComparingTo("40");
         pay(OWNER, id, payBody("CASH", "40", null), 201);
         assertThat(payStatus(OWNER, id, payBody("CASH", "0.01", null))).isEqualTo(409);
     }

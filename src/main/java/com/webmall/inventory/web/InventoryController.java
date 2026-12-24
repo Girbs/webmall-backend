@@ -7,6 +7,7 @@ import com.webmall.inventory.api.InventoryDtos.LotView;
 import com.webmall.inventory.api.InventoryDtos.ReceptionRequest;
 import com.webmall.inventory.api.InventoryDtos.ReceptionView;
 import com.webmall.inventory.api.InventoryDtos.StockView;
+import com.webmall.inventory.api.InventoryDtos.InventorySummary;
 import com.webmall.inventory.api.TransferDtos.TransferRequest;
 import com.webmall.inventory.api.TransferDtos.TransferView;
 import com.webmall.inventory.service.InventoryService;
@@ -77,9 +78,15 @@ public class InventoryController {
         return inventory.lots(branchId, includeEmpty);
     }
 
+    @GetMapping("/inventory/summary")
+    public List<InventorySummary> summary(@RequestParam(required = false) Long branchId) {
+        return inventory.summary(branchId);
+    }
+
     @GetMapping("/inventory/stock")
-    public List<StockView> stock(@RequestParam(required = false) Long branchId) {
-        return inventory.stock(branchId);
+    public List<StockView> stock(@RequestParam(required = false) Long branchId,
+                                 @RequestParam(defaultValue = "false") boolean includeEmpty) {
+        return inventory.stock(branchId, includeEmpty);
     }
 
     @GetMapping("/transfers")

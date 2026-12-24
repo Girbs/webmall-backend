@@ -8,13 +8,7 @@ import com.webmall.company.api.CompanyView;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.identity.api.CustomerLookup;
 import com.webmall.identity.api.CustomerLookup.AddressSnapshot;
-import com.webmall.inventory.domain.ReceptionLine;
-import com.webmall.inventory.service.BranchStockGuard;
-import com.webmall.inventory.service.LotBalance;
-import com.webmall.inventory.service.Quantities;
-import com.webmall.inventory.service.StockLedger;
 import com.webmall.sales.api.OrderDtos.CustomerOrderView;
-import com.webmall.sales.api.OrderDtos.OrderLineRequest;
 import com.webmall.sales.api.OrderDtos.PlaceOrderRequest;
 import com.webmall.sales.domain.OrderLine;
 import com.webmall.sales.domain.SalesOrder;
@@ -24,19 +18,13 @@ import com.webmall.shared.exception.NotFoundException;
 import com.webmall.shared.security.CustomerAccessPolicy;
 import com.webmall.shared.security.CustomerContext;
 import com.webmall.shared.security.Permission;
-import com.webmall.shared.sequence.DocumentNumbers;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -55,26 +43,18 @@ public class CustomerOrderService {
     public record Placed(CustomerOrderView order, boolean created) {
     }
 
-    private static final String PREFIX = "ORD";
-    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-
-    private record Allocation(Long productId, ReceptionLine lot, BigDecimal quantity) {
-    }
-
     private final SalesOrderRepository orders;
     private final OrderCanceller canceller;
     private final ProductLookup products;
     private final CompanyLookup companies;
     private final CustomerLookup customerLookup;
     private final BranchLookup branchLookup;
-    private final BranchStockGuard guard;
-    private final StockLedger ledger;
-    private final DocumentNumbers numbers;
+    private final OrderAssembly assembly;
     private final CustomerAccessPolicy accessPolicy;
 
     public CustomerOrderService(SalesOrderRepository orders, OrderCanceller canceller, ProductLookup products,
                                 CompanyLookup companies, CustomerLookup customerLookup, BranchLookup branchLookup,
-                                BranchStockGuard guard, StockLedger ledger, DocumentNumbers numbers,
+                                OrderAssembly assembly,
                                 CustomerAccessPolicy accessPolicy) {
         this.orders = orders;
         this.canceller = canceller;
@@ -82,9 +62,7 @@ public class CustomerOrderService {
         this.companies = companies;
         this.customerLookup = customerLookup;
         this.branchLookup = branchLookup;
-        this.guard = guard;
-        this.ledger = ledger;
-        this.numbers = numbers;
+        this.assembly = assembly;
         this.accessPolicy = accessPolicy;
     }
 
@@ -133,114 +111,9 @@ public class CustomerOrderService {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
         AddressSnapshot address = customerLookup.activeAddress(ctx.customerId(), request.addressId());
-        Map<Long, Product> catalogue = products.byIds(company.id(),
-                request.lines().stream().map(OrderLineRequest::productId).toList());
-        Map<Long, BigDecimal> wanted = new TreeMap<>();
-        for (OrderLineRequest line : request.lines()) {
-            Product product = catalogue.get(line.productId());
-            if (product == null) {
-                throw new NotFoundException("Product", line.productId());
-            }
-            if (!product.isActive()) {
-                throw new BusinessRuleException(product.getName() + " is not available");
-            }
-            if (product.getSalePrice().signum() <= 0) {
-                throw new BusinessRuleException(product.getName() + " has no sale price and cannot be ordered");
-            }
-            wanted.merge(product.getId(), Quantities.forProduct(product, line.quantity()), BigDecimal::add);
-        }
-
-        for (Long candidate : branchLookup.activeBranchIdsDefaultFirst(company.id())) {
-            Optional<List<Allocation>> found = tryBranch(company.id(), candidate, wanted);
-            if (found.isPresent()) {
-                SalesOrder order = assemble(ctx, company, candidate, found.get(), address, catalogue, request,
-                        clientReference);
-                return new Placed(view(orders.saveAndFlush(order)), true);
-            }
-        }
-        throw new BusinessRuleException(company.displayName() + " cannot supply every item of this order right now");
-    }
-
-
-    /** Builds the order: prices and tax mode are copied from the catalogue and the company, never recomputed later. */
-    private SalesOrder assemble(CustomerContext ctx, CompanyView company, Long branchId, List<Allocation> allocations,
-                                AddressSnapshot address, Map<Long, Product> catalogue, PlaceOrderRequest request,
-                                String clientReference) {
-        SalesOrder order = new SalesOrder();
-        order.setCompanyId(company.id());
-        order.setBranchId(branchId);
-        order.setCustomerId(ctx.customerId());
-        order.setClientReference(clientReference);
-        order.setCurrency(company.currency());
-        order.setPricesIncludeTax(company.pricesIncludeTax());
-        order.setTaxRate(company.defaultTaxRate());
-        order.setCustomerAddressId(address.id());
-        order.setShipRecipient(address.recipientName());
-        order.setShipPhone(address.phone());
-        order.setShipLine1(address.addressLine1());
-        order.setShipLine2(address.addressLine2());
-        order.setShipCity(address.city());
-        order.setShipRegion(address.region());
-        order.setShipPostalCode(address.postalCode());
-        order.setShipCountry(address.country());
-        order.setNotes(request.notes() == null || request.notes().isBlank() ? null : request.notes().trim());
-        order.setPlacedAt(Instant.now());
-
-        BigDecimal subtotal = BigDecimal.ZERO;
-        for (Allocation a : allocations) {
-            BigDecimal price = catalogue.get(a.productId()).getSalePrice().setScale(Quantities.SCALE, RoundingMode.HALF_UP);
-            OrderLine line = new OrderLine();
-            line.setCompanyId(company.id());
-            line.setBranchId(branchId);
-            line.setProductId(a.productId());
-            line.setStockId(a.lot().getId());
-            line.setQuantity(a.quantity());
-            line.setUnitPrice(price);
-            line.setUnitCost(a.lot().getUnitCost());
-            line.setLineTotal(a.quantity().multiply(price).setScale(Quantities.SCALE, RoundingMode.HALF_UP));
-            order.addLine(line);
-            subtotal = subtotal.add(line.getLineTotal());
-        }
-        // the subtotal is the lines as priced; the tax is the part of it (prices include tax) or is added on top
-        BigDecimal rate = company.defaultTaxRate();
-        BigDecimal tax = company.pricesIncludeTax()
-                ? subtotal.subtract(subtotal.divide(BigDecimal.ONE.add(rate.divide(HUNDRED)), Quantities.SCALE + 4,
-                        RoundingMode.HALF_UP)).setScale(Quantities.SCALE, RoundingMode.HALF_UP)
-                : subtotal.multiply(rate).divide(HUNDRED, Quantities.SCALE, RoundingMode.HALF_UP);
-        order.setSubtotal(subtotal);
-        order.setTaxTotal(tax);
-        order.setTotal(company.pricesIncludeTax() ? subtotal : subtotal.add(tax));
-        order.setReference(numbers.next(company.id(), PREFIX));
-        return order;
-    }
-
-    /**
-     * Tries to take every wanted product from one branch, oldest lots first. Answers empty, having written nothing,
-     * when the branch is being counted or cannot supply it all. Products are locked in ascending id order.
-     */
-    private Optional<List<Allocation>> tryBranch(Long companyId, Long branchId, Map<Long, BigDecimal> wanted) {
-        if (!guard.tryEnter(companyId, branchId)) {
-            return Optional.empty();
-        }
-        List<Allocation> taken = new ArrayList<>();
-        for (Map.Entry<Long, BigDecimal> entry : wanted.entrySet()) {
-            BigDecimal remaining = entry.getValue();
-            for (LotBalance balance : ledger.lockAndBalance(companyId, branchId, entry.getKey())) {
-                if (remaining.signum() == 0) {
-                    break;
-                }
-                if (balance.isEmpty()) {
-                    continue;
-                }
-                BigDecimal take = balance.onHand().min(remaining);
-                taken.add(new Allocation(entry.getKey(), balance.lot(), take));
-                remaining = remaining.subtract(take);
-            }
-            if (remaining.signum() > 0) {
-                return Optional.empty();
-            }
-        }
-        return Optional.of(taken);
+        SalesOrder order = assembly.prepare(company, branchLookup.activeBranchIdsDefaultFirst(company.id()),
+                request.lines(), ctx.customerId(), address, request.notes(), clientReference);
+        return new Placed(view(orders.saveAndFlush(order)), true);
     }
 
     private CustomerOrderView view(SalesOrder order) {

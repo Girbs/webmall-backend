@@ -23,6 +23,10 @@ public final class PaymentDtos {
             @Size(max = 60) String clientReference) {
     }
 
+    public record CollectionSummary(String currency, long receipts, BigDecimal collected, BigDecimal previous,
+                                    long voided, BigDecimal voidedAmount) {
+    }
+
     public record PaymentView(Long id, String reference, Long orderId, Long branchId, PaymentMethod method,
                               PaymentStatus status, BigDecimal amount, String currency, String note,
                               Instant receivedAt, Instant voidedAt, Long version) {

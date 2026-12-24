@@ -1,0 +1,164 @@
+package com.webmall.sales.service;
+
+import com.webmall.catalog.domain.Product;
+import com.webmall.catalog.service.ProductLookup;
+import com.webmall.company.api.CompanyView;
+import com.webmall.identity.api.CustomerLookup.AddressSnapshot;
+import com.webmall.inventory.domain.ReceptionLine;
+import com.webmall.inventory.service.BranchStockGuard;
+import com.webmall.inventory.service.LotBalance;
+import com.webmall.inventory.service.Quantities;
+import com.webmall.inventory.service.StockLedger;
+import com.webmall.sales.api.OrderDtos.OrderLineRequest;
+import com.webmall.sales.domain.OrderLine;
+import com.webmall.sales.domain.SalesOrder;
+import com.webmall.shared.exception.BusinessRuleException;
+import com.webmall.shared.exception.NotFoundException;
+import com.webmall.shared.sequence.DocumentNumbers;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+
+/** Shared FIFO allocation and pricing for online orders and counter sales. */
+@Service
+class OrderAssembly {
+    private static final String PREFIX = "ORD";
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+
+    private record Allocation(Long productId, ReceptionLine lot, BigDecimal quantity) {
+    }
+
+    private final ProductLookup products;
+    private final BranchStockGuard guard;
+    private final StockLedger ledger;
+    private final DocumentNumbers numbers;
+
+    OrderAssembly(ProductLookup products, BranchStockGuard guard, StockLedger ledger, DocumentNumbers numbers) {
+        this.products = products;
+        this.guard = guard;
+        this.ledger = ledger;
+        this.numbers = numbers;
+    }
+
+    SalesOrder prepare(CompanyView company, Iterable<Long> branches, List<OrderLineRequest> lines,
+                       Long customerId, AddressSnapshot address, String notes, String clientReference) {
+        Map<Long, Product> catalogue = products.byIds(company.id(),
+                lines.stream().map(OrderLineRequest::productId).toList());
+        Map<Long, BigDecimal> wanted = new TreeMap<>();
+        for (OrderLineRequest line : lines) {
+            Product product = catalogue.get(line.productId());
+            if (product == null) {
+                throw new NotFoundException("Product", line.productId());
+            }
+            if (!product.isActive()) {
+                throw new BusinessRuleException(product.getName() + " is not available");
+            }
+            if (product.getSalePrice().signum() <= 0) {
+                throw new BusinessRuleException(product.getName() + " has no sale price and cannot be ordered");
+            }
+            wanted.merge(product.getId(), Quantities.forProduct(product, line.quantity()), BigDecimal::add);
+        }
+
+        for (Long branch : branches) {
+            var found = tryBranch(company.id(), branch, wanted);
+            if (found.isPresent()) {
+                return assemble(customerId, company, branch, found.get(), address, catalogue, notes, clientReference);
+            }
+        }
+        throw new BusinessRuleException("Insufficient stock or a stock count is open at the selected branches");
+    }
+
+    void assignReference(SalesOrder order) {
+        order.setReference(numbers.next(order.getCompanyId(), PREFIX));
+    }
+
+    private SalesOrder assemble(Long customerId, CompanyView company, Long branchId, List<Allocation> allocations,
+                                AddressSnapshot address, Map<Long, Product> catalogue, String notes,
+                                String clientReference) {
+        SalesOrder order = new SalesOrder();
+        order.setCompanyId(company.id());
+        order.setBranchId(branchId);
+        order.setCustomerId(customerId);
+        order.setClientReference(clientReference);
+        order.setCurrency(company.currency());
+        order.setPricesIncludeTax(company.pricesIncludeTax());
+        order.setTaxRate(company.defaultTaxRate());
+        if (address != null) {
+            order.setCustomerAddressId(address.id());
+            order.setShipRecipient(address.recipientName());
+            order.setShipPhone(address.phone());
+            order.setShipLine1(address.addressLine1());
+            order.setShipLine2(address.addressLine2());
+            order.setShipCity(address.city());
+            order.setShipRegion(address.region());
+            order.setShipPostalCode(address.postalCode());
+            order.setShipCountry(address.country());
+        }
+        order.setNotes(notes == null || notes.isBlank() ? null : notes.trim());
+        order.setPlacedAt(Instant.now());
+
+        BigDecimal subtotal = BigDecimal.ZERO;
+        for (Allocation a : allocations) {
+            BigDecimal price = catalogue.get(a.productId()).getSalePrice().setScale(Quantities.SCALE, RoundingMode.HALF_UP);
+            OrderLine line = new OrderLine();
+            line.setCompanyId(company.id());
+            line.setBranchId(branchId);
+            line.setProductId(a.productId());
+            line.setStockId(a.lot().getId());
+            line.setQuantity(a.quantity());
+            line.setUnitPrice(price);
+            line.setUnitCost(a.lot().getUnitCost());
+            line.setLineTotal(a.quantity().multiply(price).setScale(Quantities.SCALE, RoundingMode.HALF_UP));
+            order.addLine(line);
+            subtotal = subtotal.add(line.getLineTotal());
+        }
+        // the subtotal is the lines as priced; the tax is the part of it (prices include tax) or is added on top
+        BigDecimal rate = company.defaultTaxRate();
+        BigDecimal tax = company.pricesIncludeTax()
+                ? subtotal.subtract(subtotal.divide(BigDecimal.ONE.add(rate.divide(HUNDRED)), Quantities.SCALE + 4,
+                        RoundingMode.HALF_UP)).setScale(Quantities.SCALE, RoundingMode.HALF_UP)
+                : subtotal.multiply(rate).divide(HUNDRED, Quantities.SCALE, RoundingMode.HALF_UP);
+        order.setSubtotal(subtotal);
+        order.setTaxTotal(tax);
+        order.setTotal(company.pricesIncludeTax() ? subtotal : subtotal.add(tax));
+        if (customerId != null) assignReference(order);
+        return order;
+    }
+
+    /**
+     * Tries to take every wanted product from one branch, oldest lots first. Answers empty, having written nothing,
+     * when the branch is being counted or cannot supply it all. Products are locked in ascending id order.
+     */
+    private Optional<List<Allocation>> tryBranch(Long companyId, Long branchId, Map<Long, BigDecimal> wanted) {
+        if (!guard.tryEnter(companyId, branchId)) {
+            return Optional.empty();
+        }
+        List<Allocation> taken = new ArrayList<>();
+        for (Map.Entry<Long, BigDecimal> entry : wanted.entrySet()) {
+            BigDecimal remaining = entry.getValue();
+            for (LotBalance balance : ledger.lockAndBalance(companyId, branchId, entry.getKey())) {
+                if (remaining.signum() == 0) {
+                    break;
+                }
+                if (balance.isEmpty()) {
+                    continue;
+                }
+                BigDecimal take = balance.onHand().min(remaining);
+                taken.add(new Allocation(entry.getKey(), balance.lot(), take));
+                remaining = remaining.subtract(take);
+            }
+            if (remaining.signum() > 0) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(taken);
+    }
+
+}

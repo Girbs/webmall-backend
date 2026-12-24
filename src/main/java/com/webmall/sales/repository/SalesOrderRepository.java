@@ -17,6 +17,29 @@ import java.util.Optional;
  */
 public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
+    Optional<SalesOrder> findByCompanyIdAndBranchIdAndCheckoutKey(Long companyId, Long branchId, String checkoutKey);
+
+    interface OrderFact {
+        Long getBranchId();
+        Long getCustomerId();
+        String getCurrency();
+        java.time.Instant getPlacedAt();
+        com.webmall.sales.domain.OrderStatus getStatus();
+        java.math.BigDecimal getTotal();
+        java.math.BigDecimal getTaxTotal();
+    }
+
+    @Query("""
+            select o.branchId as branchId, o.customerId as customerId, o.currency as currency,
+                   o.placedAt as placedAt, o.status as status, o.total as total, o.taxTotal as taxTotal
+            from SalesOrder o where o.companyId = :company and o.placedAt >= :start and o.placedAt < :end
+              and (:allBranches = true or o.branchId in :branches)
+            order by o.branchId, o.currency, o.placedAt
+            """)
+    List<OrderFact> performance(@Param("company") Long company, @Param("allBranches") boolean allBranches,
+                                @Param("branches") Collection<Long> branches, @Param("start") java.time.Instant start,
+                                @Param("end") java.time.Instant end);
+
     List<SalesOrder> findByCompanyIdOrderByIdDesc(Long companyId);
 
     List<SalesOrder> findByCompanyIdAndBranchIdInOrderByIdDesc(Long companyId, Collection<Long> branchIds);
