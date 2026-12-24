@@ -7,6 +7,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class CheckoutApiTests extends OrderTestSupport {
     @Test
+    void checkoutCannotUseStockFromAnotherBranchOrExceedRemainingAvailability() throws Exception {
+        long branch = newBranch(OWNER);
+        long other = newBranch(OWNER);
+        long product = pricedProduct(OWNER, "UNIT", "5");
+        stockIn(OWNER, branch, product, "1", "2");
+        stockIn(OWNER, other, product, "10", "2");
+        String lines = """
+                "branchId":%d,"lines":[{"productId":%d,"quantity":2}]
+                """.formatted(branch, product);
+        mvc.perform(as(post(BASE + "/me/orders/quote"), OWNER, "{" + lines + "}"))
+                .andExpect(status().isConflict());
+        String checkout = """
+                {"key":"too-many","method":"CASH","amount":10,"currency":"CAD",%s}
+                """.formatted(lines);
+        mvc.perform(as(post(BASE + "/me/orders/checkout"), OWNER, checkout)).andExpect(status().isConflict());
+        assertThat(onHand(OWNER, branch, product)).isEqualByComparingTo("1");
+        assertThat(onHand(OWNER, other, product)).isEqualByComparingTo("10");
+    }
+
+    @Test
     void checkoutValidatesTotalAndRecordsOnePaymentAndHandoverOnRetry() throws Exception {
         long branch = newBranch(OWNER);
         long product = pricedProduct(OWNER, "UNIT", "5");
