@@ -38,12 +38,15 @@ public final class InventoryDtos {
     }
 
     public record ReceptionLineView(Long id, Long productId, Long supplierId, BigDecimal quantity, BigDecimal unitCost,
-                                    String lotCode, LocalDate expiryDate) {
+                                    String lotCode, LocalDate expiryDate, String sku, String productName, String unit,
+                                    BigDecimal salePrice, BigDecimal expectedRevenue, BigDecimal expectedTax,
+                                    BigDecimal expectedMargin) {
     }
 
     public record ReceptionView(Long id, String reference, Long branchId, ReceptionSource sourceType,
                                 ReceptionStatus status, Instant receivedAt, String notes,
-                                List<ReceptionLineView> lines, BigDecimal totalCost, Instant updatedAt, Long version) {
+                                List<ReceptionLineView> lines, BigDecimal totalCost, Instant updatedAt, Long version,
+                                BigDecimal expectedRevenue, BigDecimal expectedMargin) {
     }
 
     /** Stock of one lot: what came in, what is still on hand, and what is already promised or gone. */

@@ -1,6 +1,9 @@
 package com.webmall.inventory.service;
 
 import com.webmall.catalog.domain.Product;
+import com.webmall.company.api.CompanyLookup;
+import com.webmall.company.api.CompanyView;
+import com.webmall.company.api.SaleAmounts;
 import com.webmall.catalog.service.ProductLookup;
 import com.webmall.inventory.api.InventoryDtos.LotView;
 import com.webmall.inventory.api.InventoryDtos.StockView;
@@ -32,10 +35,12 @@ import java.util.Set;
 public class InventoryService {
 
     private final StockLedger ledger;
+    private final CompanyLookup companies;
     private final ProductLookup products;
     private final AccessPolicy accessPolicy;
 
-    public InventoryService(StockLedger ledger, ProductLookup products, AccessPolicy accessPolicy) {
+    public InventoryService(StockLedger ledger, ProductLookup products, AccessPolicy accessPolicy, CompanyLookup companies) {
+        this.companies = companies;
         this.ledger = ledger;
         this.products = products;
         this.accessPolicy = accessPolicy;
@@ -45,11 +50,12 @@ public class InventoryService {
     @Transactional(readOnly = true)
     public List<LotView> lots(Long branchId, boolean includeEmpty) {
         CompanyContext ctx = CompanyContextHolder.require();
+        CompanyView company = companies.getView(ctx.companyId());
         var lots = balances(ctx, branchId).stream().filter(b -> includeEmpty || !b.isEmpty()).toList();
         var reserved = ledger.reservedByLot(ctx.companyId(), lots);
         var catalog = products.byIds(ctx.companyId(), lots.stream().map(b -> b.lot().getProductId()).distinct().toList());
         return lots.stream()
-                .map(b -> toLotView(b, catalog.get(b.lot().getProductId()),
+                .map(b -> toLotView(b, company, catalog.get(b.lot().getProductId()),
                         reserved.getOrDefault(b.lot().getId(), BigDecimal.ZERO)))
                 .toList();
     }
@@ -58,6 +64,7 @@ public class InventoryService {
     @Transactional(readOnly = true)
     public List<StockView> stock(Long branchId, boolean includeEmpty) {
         CompanyContext ctx = CompanyContextHolder.require();
+        CompanyView company = companies.getView(ctx.companyId());
         List<LotBalance> balances = balances(ctx, branchId);
         Map<Long, BigDecimal> reserved = ledger.reservedByLot(ctx.companyId(), balances);
         Set<Long> productIds = new HashSet<>();
@@ -88,7 +95,7 @@ public class InventoryService {
                             e.getValue()[0], e.getValue()[1], product == null ? null : product.getUnit().name(),
                             e.getValue()[2], e.getValue()[0].add(e.getValue()[2]),
                             e.getValue()[1].add(e.getValue()[3]),
-                            product == null ? null : e.getValue()[0].multiply(product.getSalePrice()));
+                            SaleAmounts.of(e.getValue()[0].multiply(product.getSalePrice()), company).net());
                 })
                 .sorted(Comparator.comparing(StockView::branchId).thenComparing(StockView::productName,
                         Comparator.nullsLast(Comparator.naturalOrder())))
@@ -119,13 +126,13 @@ public class InventoryService {
         return ledger.postedLots(ctx.companyId(), scope.all() ? null : scope.branchIds());
     }
 
-    private static LotView toLotView(LotBalance b, Product product, BigDecimal reserved) {
+    private static LotView toLotView(LotBalance b, CompanyView company, Product product, BigDecimal reserved) {
         ReceptionLine lot = b.lot();
         return new LotView(lot.getId(), lot.getReception().getId(), lot.getReception().getReference(), lot.getBranchId(),
                 lot.getProductId(), lot.getSupplierId(), lot.getLotCode(), lot.getExpiryDate(), lot.getUnitCost(),
                 lot.getQuantityReceived(), b.onHand(), lot.getReception().getReceivedAt(), lot.getReception().getSourceType(),
                 product.getSku(), product.getName(), product.getUnit().name(), product.getSalePrice(), reserved,
                 b.orders().subtract(reserved), b.transferred(), b.deficit(), b.onHand().add(reserved),
-                b.onHand().multiply(product.getSalePrice()));
+                SaleAmounts.of(b.onHand().multiply(product.getSalePrice()), company).net());
     }
 }

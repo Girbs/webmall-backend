@@ -76,9 +76,11 @@ public class PaymentService {
         Instant start = end.minus(days, ChronoUnit.DAYS);
         Instant previous = start.minus(days, ChronoUnit.DAYS);
         var totals = new TreeMap<String, CollectionSummary>();
-        for (PaymentView p : list()) {
-            if (branchId != null && !branchId.equals(p.branchId())) continue;
-            if (p.receivedAt().isBefore(previous) || p.receivedAt().isAfter(end)) continue;
+        BranchScope scope = accessPolicy.branchScope(Permission.PAYMENT_VIEW);
+        var period = payments.inPeriod(CompanyContextHolder.require().companyId(), branchId == null && scope.all(),
+                branchId == null ? scope.branchIds() : java.util.Set.of(branchId), previous, end);
+        for (Payment payment : period) {
+            PaymentView p = toView(payment);
             boolean current = !p.receivedAt().isBefore(start);
             boolean received = p.status() == PaymentStatus.RECEIVED;
             if (!current && !received) continue;

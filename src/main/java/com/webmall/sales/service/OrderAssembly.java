@@ -3,6 +3,7 @@ package com.webmall.sales.service;
 import com.webmall.catalog.domain.Product;
 import com.webmall.catalog.service.ProductLookup;
 import com.webmall.company.api.CompanyView;
+import com.webmall.company.api.SaleAmounts;
 import com.webmall.identity.api.CustomerLookup.AddressSnapshot;
 import com.webmall.inventory.domain.ReceptionLine;
 import com.webmall.inventory.service.BranchStockGuard;
@@ -30,7 +31,6 @@ import java.util.TreeMap;
 @Service
 class OrderAssembly {
     private static final String PREFIX = "ORD";
-    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
     private record Allocation(Long productId, ReceptionLine lot, BigDecimal quantity) {
     }
@@ -119,15 +119,10 @@ class OrderAssembly {
             order.addLine(line);
             subtotal = subtotal.add(line.getLineTotal());
         }
-        // the subtotal is the lines as priced; the tax is the part of it (prices include tax) or is added on top
-        BigDecimal rate = company.defaultTaxRate();
-        BigDecimal tax = company.pricesIncludeTax()
-                ? subtotal.subtract(subtotal.divide(BigDecimal.ONE.add(rate.divide(HUNDRED)), Quantities.SCALE + 4,
-                        RoundingMode.HALF_UP)).setScale(Quantities.SCALE, RoundingMode.HALF_UP)
-                : subtotal.multiply(rate).divide(HUNDRED, Quantities.SCALE, RoundingMode.HALF_UP);
+        var amounts = SaleAmounts.of(subtotal, company);
         order.setSubtotal(subtotal);
-        order.setTaxTotal(tax);
-        order.setTotal(company.pricesIncludeTax() ? subtotal : subtotal.add(tax));
+        order.setTaxTotal(amounts.tax());
+        order.setTotal(amounts.total());
         if (customerId != null) assignReference(order);
         return order;
     }

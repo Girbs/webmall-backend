@@ -48,6 +48,13 @@ class OrderAccessApiTests extends OrderTestSupport {
             assertThat(seen.get("branchId").asLong()).isNotEqualTo(east);
         }
 
+        for (String report : java.util.List.of("/orders/summary", "/inventory/summary", "/payments/summary")) {
+            mvc.perform(get(BASE + "/me" + report + "?branchId=" + east).header("X-Mock-User", MANAGER))
+                    .andExpect(status().isForbidden());
+        }
+        for (JsonNode row : fetch("/me/orders/summary", STAFF)) {
+            assertThat(row.get("branchId").asLong()).isEqualTo(store);
+        }
         companyCancel(STAFF, fromStore, 403);
         companyCancel(MANAGER, fromEast, 403);
         companyCancel(MANAGER, fromStore, 200);
