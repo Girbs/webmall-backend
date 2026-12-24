@@ -29,7 +29,10 @@ public final class CountDtos {
                                BigDecimal reserved, BigDecimal available, BigDecimal unitCost, BigDecimal price,
                                BigDecimal cost, BigDecimal retail, BigDecimal reservedValue, BigDecimal availableValue) {}
 
-    public record SnapshotView(Long id, Long branchId, Instant takenAt, String createdBy, List<SnapshotLine> lines) {}
+    public record CountLink(Long id, String reference) {}
+
+    public record SnapshotView(Long id, Long branchId, Instant takenAt, String createdBy,
+                               CountLink stockCount, List<SnapshotLine> lines) {}
 
     public record StartCountRequest(@NotNull Long branchId, @Size(max = 1000) String notes) {
     }

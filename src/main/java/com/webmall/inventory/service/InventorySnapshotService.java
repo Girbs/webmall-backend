@@ -2,6 +2,7 @@ package com.webmall.inventory.service;
 
 import com.webmall.branch.api.BranchLookup;
 import com.webmall.catalog.service.ProductLookup;
+import com.webmall.inventory.api.CountDtos.CountLink;
 import com.webmall.inventory.api.CountDtos.SnapshotLine;
 import com.webmall.inventory.api.CountDtos.SnapshotSummary;
 import com.webmall.inventory.api.CountDtos.SnapshotView;
@@ -121,6 +122,11 @@ public class InventorySnapshotService {
                     available, cost, price, physical.multiply(cost), unchanged ? physical.multiply(price) : null,
                     held == null ? null : held.multiply(cost), available == null ? null : available.multiply(cost));
         }).toList();
-        return new SnapshotView(id, snapshot.getBranchId(), snapshot.getTakenAt(), snapshot.getCreatedBy(), views);
+        var count = em.createQuery("""
+                select c.id, c.reference from StockCount c
+                where c.companyId = :company and c.branchId = :branch and c.snapshot.id = :id
+                """, CountLink.class).setParameter("company", company).setParameter("branch", snapshot.getBranchId())
+                .setParameter("id", id).getResultList().stream().findFirst().orElse(null);
+        return new SnapshotView(id, snapshot.getBranchId(), snapshot.getTakenAt(), snapshot.getCreatedBy(), count, views);
     }
 }
