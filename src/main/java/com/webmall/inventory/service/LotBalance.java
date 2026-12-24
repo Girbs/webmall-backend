@@ -11,6 +11,11 @@ public record LotBalance(ReceptionLine lot, BigDecimal orders, BigDecimal transf
         return lot.getQuantityReceived().subtract(orders).subtract(transferred).subtract(deficit);
     }
 
+    /** Legacy onHand is spendable stock. Reservations remain physically in the branch. */
+    public BigDecimal physicalOnHand(BigDecimal reserved) {
+        return onHand().add(reserved);
+    }
+
     public boolean isEmpty() {
         return onHand().signum() <= 0;
     }

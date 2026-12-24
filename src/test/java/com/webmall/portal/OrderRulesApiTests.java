@@ -180,7 +180,7 @@ class OrderRulesApiTests extends OrderTestSupport {
     }
 
     @Test
-    void aCountSeesOrderedStockAsGoneAndTheSnapshotStaysTrue() throws Exception {
+    void aCountIncludesReservedStockWithoutChangingAvailability() throws Exception {
         long company = companyId(OWNER);
         long product = pricedProduct(OWNER, "UNIT", "5");
         long branch = newBranch(OWNER);
@@ -190,8 +190,8 @@ class OrderRulesApiTests extends OrderTestSupport {
 
         long countId = startCount(OWNER, branch).get("id").asLong();
         JsonNode count = fetch("/me/stock-counts/" + countId, OWNER);
-        assertThat(count.get("items").get(0).get("systemQuantity").decimalValue()).isEqualByComparingTo("6");
-        recordCount(OWNER, countId, countedBody(product, "6"));
+        assertThat(count.get("items").get(0).get("systemQuantity").decimalValue()).isEqualByComparingTo("10");
+        recordCount(OWNER, countId, countedBody(product, "10"));
         balanceCount(OWNER, countId);
         assertThat(onHand(OWNER, branch, product)).isEqualByComparingTo("6");
     }

@@ -30,8 +30,17 @@ public class OrderOutflow implements LotOutflowSource {
 
     @Override
     public Map<Long, BigDecimal> reservedByLot(Long companyId, Collection<Long> lotIds) {
+        return reservations(lines.pendingDispatch(companyId, lotIds));
+    }
+
+    @Override
+    public Map<Long, BigDecimal> reservedAt(Long companyId, Collection<Long> lotIds, java.time.Instant at) {
+        return reservations(lines.pendingAt(companyId, lotIds, at));
+    }
+
+    private Map<Long, BigDecimal> reservations(java.util.List<Object[]> rows) {
         Map<Long, BigDecimal> reserved = new HashMap<>();
-        for (Object[] row : lines.pendingDispatch(companyId, lotIds)) {
+        for (Object[] row : rows) {
             BigDecimal shipped = row[2] == null ? BigDecimal.ZERO : (BigDecimal) row[2];
             reserved.merge((Long) row[0], ((BigDecimal) row[1]).subtract(shipped), BigDecimal::add);
         }

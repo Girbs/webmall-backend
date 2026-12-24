@@ -126,7 +126,7 @@ public class InventoryService {
                 lot.getProductId(), lot.getSupplierId(), lot.getLotCode(), lot.getExpiryDate(), lot.getUnitCost(),
                 lot.getQuantityReceived(), b.onHand(), lot.getReception().getReceivedAt(), lot.getReception().getSourceType(),
                 product.getSku(), product.getName(), product.getUnit().name(), product.getSalePrice(), reserved,
-                b.orders().subtract(reserved), b.transferred(), b.deficit(), b.onHand().add(reserved),
+                b.orders().subtract(reserved), b.transferred(), b.deficit(), b.physicalOnHand(reserved),
                 SaleAmounts.of(b.onHand().multiply(product.getSalePrice()), company).net());
     }
 }

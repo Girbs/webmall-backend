@@ -18,6 +18,19 @@ public final class CountDtos {
     private CountDtos() {
     }
 
+    public record SnapshotRequest(@NotNull Long branchId) {}
+
+    public record SnapshotSummary(Long id, Long branchId, Instant takenAt, String createdBy, Long products,
+                                  Long lineCount, BigDecimal cost, BigDecimal retail) {}
+
+    public record SnapshotLine(Long id, Long productId, String product, String sku, String unit,
+                               Long receptionId, String reception, Long receptionLineId, String lotCode,
+                               java.time.LocalDate expiryDate, BigDecimal received, BigDecimal physical,
+                               BigDecimal reserved, BigDecimal available, BigDecimal unitCost, BigDecimal price,
+                               BigDecimal cost, BigDecimal retail, BigDecimal reservedValue, BigDecimal availableValue) {}
+
+    public record SnapshotView(Long id, Long branchId, Instant takenAt, String createdBy, List<SnapshotLine> lines) {}
+
     public record StartCountRequest(@NotNull Long branchId, @Size(max = 1000) String notes) {
     }
 
@@ -35,19 +48,19 @@ public final class CountDtos {
     }
 
     public record CountItemView(Long id, Long productId, BigDecimal systemQuantity, BigDecimal countedQuantity,
-                                BigDecimal difference, BigDecimal surplusUnitCost) {
+                                BigDecimal difference, BigDecimal surplusUnitCost, BigDecimal unitCost) {
     }
 
     public record AdjustmentItemView(Long id, Long productId, AdjustmentKind kind, BigDecimal quantity,
-                                     BigDecimal unitCost, Long sourceStockId, Long surplusStockId) {
+                                     BigDecimal unitCost, Long stockCountItemId, Long snapshotLineId, Long sourceStockId, Long surplusStockId) {
     }
 
-    public record AdjustmentView(Long id, String reference, Long branchId, Long stockCountId, Instant adjustedAt,
+    public record AdjustmentView(Long id, String reference, Long branchId, Long stockCountId, Instant adjustedAt, String createdBy,
                                  List<AdjustmentItemView> items) {
     }
 
     public record CountView(Long id, String reference, Long branchId, CountStatus status, String notes,
-                            Instant snapshotTakenAt, List<CountItemView> items, AdjustmentView adjustment,
+                            Long snapshotId, Instant createdAt, String createdBy, Instant snapshotTakenAt, List<CountItemView> items, AdjustmentView adjustment,
                             Instant updatedAt, Long version) {
     }
 }

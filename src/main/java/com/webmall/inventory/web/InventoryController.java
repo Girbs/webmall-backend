@@ -1,6 +1,10 @@
 package com.webmall.inventory.web;
 
 import com.webmall.inventory.api.CountDtos.CountView;
+import com.webmall.inventory.api.CountDtos.SnapshotRequest;
+import com.webmall.inventory.api.CountDtos.SnapshotSummary;
+import com.webmall.inventory.api.CountDtos.SnapshotView;
+import com.webmall.inventory.service.InventorySnapshotService;
 import com.webmall.inventory.api.CountDtos.RecordCountRequest;
 import com.webmall.inventory.api.CountDtos.StartCountRequest;
 import com.webmall.inventory.api.InventoryDtos.LotView;
@@ -29,11 +33,13 @@ public class InventoryController {
     private final ReceptionService receptions;
     private final InventoryService inventory;
     private final TransferService transfers;
+    private final InventorySnapshotService snapshots;
     private final StockCountService counts;
     private final StockAdjustmentService adjustments;
 
     public InventoryController(ReceptionService receptions, InventoryService inventory, TransferService transfers,
-                               StockCountService counts, StockAdjustmentService adjustments) {
+                               StockCountService counts, StockAdjustmentService adjustments, InventorySnapshotService snapshots) {
+        this.snapshots = snapshots;
         this.receptions = receptions;
         this.inventory = inventory;
         this.transfers = transfers;
@@ -113,6 +119,22 @@ public class InventoryController {
     @PostMapping("/transfers/{id}/cancel")
     public TransferView cancelTransfer(@PathVariable Long id) {
         return transfers.cancel(id);
+    }
+
+    @GetMapping("/inventory/snapshots")
+    public List<SnapshotSummary> snapshots(@RequestParam(required = false) Long branchId) {
+        return snapshots.list(branchId);
+    }
+
+    @GetMapping("/inventory/snapshots/{id}")
+    public SnapshotView snapshot(@PathVariable Long id) {
+        return snapshots.get(id);
+    }
+
+    @PostMapping("/inventory/snapshots")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Long createSnapshot(@Valid @RequestBody SnapshotRequest request) {
+        return snapshots.capture(request.branchId()).getId();
     }
 
     @GetMapping("/stock-counts")

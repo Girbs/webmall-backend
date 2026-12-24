@@ -21,6 +21,18 @@ public interface OrderLineRepository extends JpaRepository<OrderLine, Long> {
             """)
     List<Object[]> pendingDispatch(@Param("companyId") Long companyId, @Param("lotIds") Collection<Long> lotIds);
 
+    // Reconstruct the reservation at capture even after partial dispatch or cancellation.
+    @Query("""
+            select l.stockId, l.quantity, sum(case when shipment.shippedAt <= :at then s.quantity else 0 end)
+            from OrderLine l left join ShipmentLine s on s.orderLineId = l.id and s.companyId = l.companyId
+            left join s.shipment shipment
+            where l.companyId = :companyId and l.stockId in :lotIds and l.order.placedAt <= :at
+              and (l.order.cancelledAt is null or l.order.cancelledAt > :at)
+            group by l.id, l.stockId, l.quantity
+            """)
+    List<Object[]> pendingAt(@Param("companyId") Long companyId, @Param("lotIds") Collection<Long> lotIds,
+                             @Param("at") java.time.Instant at);
+
     /** Quantity reserved from each lot by orders that are not cancelled (shipping does not change it: it already left). */
     @Query("select l.stockId, sum(l.quantity) from OrderLine l where l.companyId = :companyId "
             + "and l.stockId in :lotIds and l.order.status <> com.webmall.sales.domain.OrderStatus.CANCELLED "

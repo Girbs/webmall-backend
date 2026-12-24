@@ -162,17 +162,19 @@ public class StockAdjustmentService {
 
     /** Weighted average cost of the snapshot lots; for a product that had none, the cost the counter gave. */
     private static BigDecimal surplusCost(StockCountItem item, Product product, List<InventorySnapshotLine> snapshotLines) {
-        BigDecimal quantity = snapshotLines.stream().map(InventorySnapshotLine::getQuantity)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (quantity.signum() > 0) {
-            BigDecimal value = snapshotLines.stream().map(l -> l.getQuantity().multiply(l.getUnitCost()))
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            return value.divide(quantity, Quantities.SCALE, RoundingMode.HALF_UP);
-        }
+        if (!snapshotLines.isEmpty()) return averageCost(snapshotLines);
         if (item.getSurplusUnitCost() == null) {
             throw new BusinessRuleException(product.getSku() + " had no stock to take a cost from: give the unit cost of the surplus");
         }
         return Quantities.cost(item.getSurplusUnitCost());
+    }
+
+    static BigDecimal averageCost(List<InventorySnapshotLine> snapshotLines) {
+        BigDecimal quantity = snapshotLines.stream().map(InventorySnapshotLine::getQuantity)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal value = snapshotLines.stream().map(l -> l.getQuantity().multiply(l.getUnitCost()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return value.divide(quantity, Quantities.SCALE, RoundingMode.HALF_UP);
     }
 
     private static StockAdjustmentItem newItem(StockAdjustment adjustment, StockCount count, StockCountItem countItem,

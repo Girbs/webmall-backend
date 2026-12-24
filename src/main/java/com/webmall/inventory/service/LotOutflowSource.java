@@ -20,6 +20,10 @@ public interface LotOutflowSource {
         return Map.of();
     }
 
+    default Map<Long, BigDecimal> reservedAt(Long companyId, Collection<Long> lotIds, java.time.Instant at) {
+        return Map.of();
+    }
+
     /** Quantity that has left each of the given lots (lot id to quantity); lots with no outflow may be omitted. */
     Map<Long, BigDecimal> outflowByLot(Long companyId, Collection<Long> lotIds);
 }

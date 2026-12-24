@@ -36,9 +36,15 @@ public class StockLedger {
     Map<Long, BigDecimal> reservedByLot(Long companyId, List<LotBalance> balances) {
         if (balances.isEmpty()) return Map.of();
         List<Long> ids = balances.stream().map(b -> b.lot().getId()).toList();
+        return reservedAt(companyId, ids, null);
+    }
+
+    Map<Long, BigDecimal> reservedAt(Long companyId, List<Long> ids, java.time.Instant at) {
+        if (ids.isEmpty()) return Map.of();
         Map<Long, BigDecimal> reserved = new HashMap<>();
         for (LotOutflowSource source : outflowSources.orderedStream().toList()) {
-            source.reservedByLot(companyId, ids).forEach((id, qty) -> reserved.merge(id, qty, BigDecimal::add));
+            var quantities = at == null ? source.reservedByLot(companyId, ids) : source.reservedAt(companyId, ids, at);
+            quantities.forEach((id, qty) -> reserved.merge(id, qty, BigDecimal::add));
         }
         return reserved;
     }

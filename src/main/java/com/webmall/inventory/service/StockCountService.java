@@ -1,6 +1,5 @@
 package com.webmall.inventory.service;
 
-import com.webmall.branch.api.BranchLookup;
 import com.webmall.catalog.domain.Product;
 import com.webmall.catalog.service.ProductLookup;
 import com.webmall.inventory.api.CountDtos.AdjustmentItemView;
@@ -13,7 +12,6 @@ import com.webmall.inventory.api.CountDtos.StartCountRequest;
 import com.webmall.inventory.domain.CountStatus;
 import com.webmall.inventory.domain.InventorySnapshot;
 import com.webmall.inventory.domain.InventorySnapshotLine;
-import com.webmall.inventory.domain.ReceptionLine;
 import com.webmall.inventory.domain.StockAdjustment;
 import com.webmall.inventory.domain.StockCount;
 import com.webmall.inventory.domain.StockCountItem;
@@ -32,7 +30,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -56,19 +53,17 @@ public class StockCountService {
     private final StockCountRepository counts;
     private final StockAdjustmentRepository adjustments;
     private final ProductLookup products;
-    private final BranchLookup branchLookup;
-    private final StockLedger ledger;
+    private final InventorySnapshotService snapshots;
     private final DocumentNumbers numbers;
     private final AccessPolicy accessPolicy;
 
     public StockCountService(StockCountRepository counts, StockAdjustmentRepository adjustments, ProductLookup products,
-                             BranchLookup branchLookup, StockLedger ledger, DocumentNumbers numbers,
+                             InventorySnapshotService snapshots, DocumentNumbers numbers,
                              AccessPolicy accessPolicy) {
         this.counts = counts;
         this.adjustments = adjustments;
         this.products = products;
-        this.branchLookup = branchLookup;
-        this.ledger = ledger;
+        this.snapshots = snapshots;
         this.numbers = numbers;
         this.accessPolicy = accessPolicy;
     }
@@ -80,7 +75,13 @@ public class StockCountService {
         List<StockCount> found = scope.all()
                 ? counts.findByCompanyIdOrderByIdDesc(ctx.companyId())
                 : counts.findByCompanyIdAndBranchIdInOrderByIdDesc(ctx.companyId(), scope.branchIds());
-        return found.stream().map(this::view).toList();
+        if (found.isEmpty()) return List.of();
+        counts.snapshotsWithLines(ctx.companyId(), found.stream().map(c -> c.getSnapshot().getId()).toList());
+        var balanced = found.stream().filter(c -> c.getStatus() == CountStatus.BALANCED).map(StockCount::getId).toList();
+        Map<Long, StockAdjustment> posted = balanced.isEmpty() ? Map.of() :
+                adjustments.findByCompanyIdAndStockCountIdIn(ctx.companyId(), balanced).stream()
+                        .collect(Collectors.toMap(StockAdjustment::getStockCountId, Function.identity()));
+        return found.stream().map(c -> toView(c, posted.get(c.getId()))).toList();
     }
 
     @Transactional(readOnly = true)
@@ -100,34 +101,15 @@ public class StockCountService {
      */
     @Transactional
     public CountView start(StartCountRequest request) {
-        CompanyContext ctx = accessPolicy.requireBranchPermission(Permission.STOCK_COUNT_MANAGE, request.branchId());
-        if (branchLookup.activeBranchIds(ctx.companyId(), Set.of(request.branchId())).isEmpty()) {
-            throw new BusinessRuleException("The branch must exist and be active");
-        }
-        branchLookup.lockForStockCount(ctx.companyId(), request.branchId());
+        InventorySnapshot snapshot = snapshots.capture(request.branchId());
+        CompanyContext ctx = CompanyContextHolder.require();
         if (counts.existsByCompanyIdAndBranchIdAndStatus(ctx.companyId(), request.branchId(), CountStatus.OPEN)) {
             throw new BusinessRuleException("A count is already open in this branch: balance or cancel it first");
         }
 
-        InventorySnapshot snapshot = new InventorySnapshot();
-        snapshot.setCompanyId(ctx.companyId());
-        snapshot.setBranchId(request.branchId());
-        snapshot.setTakenAt(Instant.now());
         Map<Long, BigDecimal> systemByProduct = new TreeMap<>();
-        for (LotBalance balance : ledger.postedLots(ctx.companyId(), Set.of(request.branchId()))) {
-            if (balance.isEmpty()) {
-                continue;
-            }
-            ReceptionLine lot = balance.lot();
-            InventorySnapshotLine line = new InventorySnapshotLine();
-            line.setCompanyId(ctx.companyId());
-            line.setBranchId(request.branchId());
-            line.setProductId(lot.getProductId());
-            line.setReceptionLineId(lot.getId());
-            line.setQuantity(balance.onHand());
-            line.setUnitCost(lot.getUnitCost());
-            snapshot.addLine(line);
-            systemByProduct.merge(lot.getProductId(), balance.onHand(), BigDecimal::add);
+        for (var line : snapshot.getLines()) {
+            systemByProduct.merge(line.getProductId(), line.getQuantity(), BigDecimal::add);
         }
 
         StockCount count = new StockCount();
@@ -221,20 +203,23 @@ public class StockCountService {
     }
 
     static CountView toView(StockCount c, StockAdjustment adjustment) {
+        var lots = c.getSnapshot().getLines().stream()
+                .collect(Collectors.groupingBy(InventorySnapshotLine::getProductId));
         List<CountItemView> items = c.getItems().stream()
                 .map(i -> new CountItemView(i.getId(), i.getProductId(), i.getSystemQuantity(), i.getCountedQuantity(),
                         i.isCounted() ? i.getCountedQuantity().subtract(i.getSystemQuantity()) : null,
-                        i.getSurplusUnitCost()))
+                        i.getSurplusUnitCost(), i.getSystemQuantity().signum() == 0 ? i.getSurplusUnitCost()
+                                : StockAdjustmentService.averageCost(lots.get(i.getProductId()))))
                 .toList();
         AdjustmentView adjustmentView = adjustment == null ? null : new AdjustmentView(adjustment.getId(),
                 adjustment.getReference(), adjustment.getBranchId(), adjustment.getStockCountId(),
-                adjustment.getAdjustedAt(),
+                adjustment.getAdjustedAt(), adjustment.getCreatedBy(),
                 adjustment.getItems().stream()
                         .map(i -> new AdjustmentItemView(i.getId(), i.getProductId(), i.getKind(), i.getQuantity(),
-                                i.getUnitCost(), i.getSourceStockId(), i.getSurplusStockId()))
+                                i.getUnitCost(), i.getStockCountItemId(), i.getSnapshotLineId(), i.getSourceStockId(), i.getSurplusStockId()))
                         .toList());
         return new CountView(c.getId(), c.getReference(), c.getBranchId(), c.getStatus(), c.getNotes(),
-                c.getSnapshot().getTakenAt(), items, adjustmentView, c.getUpdatedAt(), c.getVersion());
+                c.getSnapshot().getId(), c.getCreatedAt(), c.getCreatedBy(), c.getSnapshot().getTakenAt(), items, adjustmentView, c.getUpdatedAt(), c.getVersion());
     }
 }
 

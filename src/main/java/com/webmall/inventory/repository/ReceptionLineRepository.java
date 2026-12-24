@@ -28,6 +28,7 @@ public interface ReceptionLineRepository extends JpaRepository<ReceptionLine, Lo
     @Query("select l from ReceptionLine l where l.id = :id and l.companyId = :companyId")
     Optional<ReceptionLine> findByIdAndCompanyId(@Param("id") Long id, @Param("companyId") Long companyId);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "reception")
     List<ReceptionLine> findByCompanyIdAndIdIn(Long companyId, java.util.Collection<Long> ids);
 
     /** Every POSTED lot of the company, oldest first. */
