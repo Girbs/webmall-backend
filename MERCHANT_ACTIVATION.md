@@ -140,3 +140,13 @@ The original Opportunity trigger, DocuSign workflow, employee roles and default 
 - `src/auth/AccessPage.test.js`
 - `src/auth/SessionContext.js`
 - `src/index.js`
+
+## Platform owner directory
+
+Deploy the updated merchant portal and backend together. Open /platform on the public HTTPS portal. The owner can view all companies and branches, including inactive records. This session grants no merchant permissions or write access. No schema changes are needed.
+
+1. Use a dedicated, unused owner address. On one backend instance set WEBMALL_PLATFORM_OWNER_EMAIL and set WEBMALL_PLATFORM_BOOTSTRAP_PASSWORD via the secret manager to a unique password from a password manager (15 or more characters). Leave WEBMALL_PLATFORM_OWNER_ID unset. Keep the password in the password manager. Start once against the intended persistent database. The runner screens the password, stores an Argon2 hash and logs the numeric ID. It refuses to overwrite existing accounts. If startup restarts after creation, check the original log before retrying.
+2. Remove WEBMALL_PLATFORM_BOOTSTRAP_PASSWORD. Set WEBMALL_PLATFORM_OWNER_ID to that numeric ID, retain the email, and restart the backend. Verify the ID belongs to the dedicated account before pinning it. Removing the ID and restarting disables owner access.
+3. Use a single backend instance or session affinity. Session state and the login rate limit are local to the process. Enforce HTTPS at the trusted edge, overwrite forwarding headers, restrict direct backend access and apply edge login rate limits. Sessions expire after 15 minutes idle or 8 hours total. Sign out when finished.
+
+GET /webmall/api/v1/platform/directory requires the owner session. POST /webmall/api/v1/platform/login accepts JSON with email and password. POST /webmall/api/v1/platform/logout accepts an empty JSON object. Both return 204 on success. Keep credentials and cookies out of logs.

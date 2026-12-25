@@ -1,0 +1,124 @@
+package com.webmall.platform;
+
+import com.webmall.branch.domain.BranchType;
+import com.webmall.company.domain.CompanyStatus;
+import com.webmall.identity.domain.User;
+import com.webmall.identity.repository.UserRepository;
+import com.webmall.shared.domain.RecordStatus;
+import com.webmall.shared.security.UnauthenticatedException;
+import jakarta.persistence.EntityManager;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.List;
+
+/** Read-only platform directory. Never grants a tenant context or accepts a merchant session. */
+@RestController
+@RequestMapping("/webmall/api/v1/platform")
+public class PlatformController {
+    private static final String PRINCIPAL = PlatformController.class.getName();
+    private final UserRepository users;
+    private final EntityManager em;
+    private final PasswordEncoder encoder;
+    private final long ownerId;
+    private final String ownerEmail;
+
+    public PlatformController(UserRepository users, EntityManager em, PasswordEncoder encoder,
+                              @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") long ownerId,
+                              @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
+        this.users = users;
+        this.em = em;
+        this.encoder = encoder;
+        this.ownerId = ownerId;
+        this.ownerEmail = ownerEmail.trim();
+    }
+
+    public record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 1024) String password) {
+        @Override public String toString() { return "Login[redacted]"; }
+    }
+
+    private record Principal(long id, long version, Instant expires) {}
+
+    public record CompanyRow(Long id, String displayName, String legalName, String email, CompanyStatus status) {}
+    public record BranchRow(Long id, Long companyId, String name, String code, BranchType type,
+                            Boolean defaultBranch, String city, RecordStatus status) {}
+    public record Directory(String owner, List<CompanyRow> companies, List<BranchRow> branches) {}
+
+    @ModelAttribute
+    void secure(HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        if (!request.isSecure()) throw new UnauthenticatedException();
+    }
+
+    private User owner() {
+        if (ownerId <= 0 || ownerEmail.isBlank()) throw new UnauthenticatedException();
+        return users.findById(ownerId)
+                .filter(u -> u.getEmail().equalsIgnoreCase(ownerEmail) && u.getStatus() == RecordStatus.ACTIVE
+                        && u.getPasswordHash() != null && u.getIdentityProviderId() == null)
+                .orElseThrow(UnauthenticatedException::new);
+    }
+
+    // One configured principal per deployment. Limit expensive password checks per instance.
+    private Instant reset = Instant.EPOCH;
+    private int attempts;
+
+    private synchronized void throttle() {
+        Instant now = Instant.now();
+        if (!now.isBefore(reset)) {
+            attempts = 0;
+            reset = now.plusSeconds(60);
+        }
+        if (++attempts > 10) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    @PostMapping(value = "/login", consumes = "application/json")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void login(@Valid @RequestBody Login login, HttpServletRequest request) {
+        throttle();
+        User user = owner();
+        if (!encoder.matches(login.password(), user.getPasswordHash()) || !ownerEmail.equalsIgnoreCase(login.email()))
+            throw new UnauthenticatedException();
+        HttpSession previous = request.getSession(false);
+        if (previous != null) previous.invalidate();
+        HttpSession session = request.getSession(true);
+        session.setMaxInactiveInterval(900);
+        session.setAttribute(PRINCIPAL, new Principal(user.getId(), user.getVersion(), Instant.now().plusSeconds(28800)));
+    }
+
+    @GetMapping("/directory")
+    @Transactional(readOnly = true)
+    public Directory directory(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null || !(session.getAttribute(PRINCIPAL) instanceof Principal principal)
+                || principal.id() != ownerId || !principal.expires().isAfter(Instant.now()))
+            throw new UnauthenticatedException();
+        var user = owner();
+        if (principal.version() != user.getVersion()) throw new UnauthenticatedException();
+        return new Directory(user.getFullName(),
+                em.createQuery("select c.id,c.displayName,c.legalName,c.email,c.status from Company c order by c.displayName,c.id",
+                        CompanyRow.class).getResultList(),
+                em.createQuery("""
+                        select b.id,b.companyId,b.name,b.code,b.type,b.defaultBranch,b.city,b.status
+                        from Branch b order by b.name,b.id
+                        """, BranchRow.class).getResultList());
+    }
+
+    @PostMapping(value = "/logout", consumes = "application/json")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session != null) session.invalidate();
+    }
+}

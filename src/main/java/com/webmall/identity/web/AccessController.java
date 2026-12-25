@@ -9,7 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -17,9 +17,10 @@ import org.springframework.web.bind.annotation.*;
 public class AccessController {
     private final AccessLinkService links;
     private final PasswordScreening screening;
-    private final Argon2PasswordEncoder encoder = new Argon2PasswordEncoder(16, 32, 1, 19456, 2);
+    private final PasswordEncoder encoder;
 
-    public AccessController(AccessLinkService links, PasswordScreening screening) {
+    public AccessController(AccessLinkService links, PasswordScreening screening, PasswordEncoder encoder) {
+        this.encoder = encoder;
         this.links = links;
         this.screening = screening;
     }
