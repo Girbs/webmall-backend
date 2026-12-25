@@ -61,7 +61,7 @@ class IdentityModelTests extends PortalApiTestSupport {
     }
 
     @Test
-    void thePersonIsStoredOnceAndTheCompanyAndTokenLiveOnTheMembership() throws Exception {
+    void thePersonIsStoredOnceAndCompanyLivesOnTheMembership() throws Exception {
         JsonNode session = fetch("/me/session", OWNER);
         Long userId = jdbc.queryForObject("select id from app_user where email = ?", Long.class, OWNER);
         assertThat(session.get("userId").asLong()).isEqualTo(userId);
@@ -81,8 +81,8 @@ class IdentityModelTests extends PortalApiTestSupport {
         Long companyId = jdbc.queryForObject(
                 "select company_id from company_user where user_id = ?", Long.class, userId);
         assertThat(companyId).isEqualTo(session.get("companyId").asLong());
-        assertThat(jdbc.queryForObject("select token from company_user where user_id = ?", String.class, userId))
-                .isNotBlank();
+        assertThat(jdbc.queryForObject("select activation_hash from company_user where user_id = ?", String.class, userId))
+                .isNull();
     }
 
     @Test
@@ -141,14 +141,14 @@ class IdentityModelTests extends PortalApiTestSupport {
     }
 
     @Test
-    void registrationStillIssuesTheSameTokenContract() throws Exception {
+    void registrationPreservesOwnerName() throws Exception {
         // the Salesforce onboarding contract: first-name/last-name split is internal, ownerFullName stays one field
         String body = """
                 {"legalName":"Split Ltd","displayName":"Split","merchantType":"INDIVIDUAL","businessCategory":"RETAIL",
                  "email":"split@shop.test","country":"CA","currency":"CAD","timezone":"America/Toronto",
                  "sellsOnline":true,"sellsInStore":false,"offersServices":false,
                  "ownerFullName":"Mary Ann de la Cruz","ownerEmail":"split.owner@shop.test"}""";
-        mvc.perform(post(BASE).contentType("application/json").content(body)).andExpect(status().isCreated());
+        onboard(body);
         assertThat(jdbc.queryForObject("select first_name from app_user where email = ?", String.class,
                 "split.owner@shop.test")).isEqualTo("Mary");
         assertThat(jdbc.queryForObject("select last_name from app_user where email = ?", String.class,

@@ -13,8 +13,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * A person's membership of one company. It carries the activation {@code token} (a TEMPORARY, never-exposed
- * credential of the Salesforce onboarding contract), the status, and, for the company owner only, the global
+ * A person's membership of one company. A non-null invitation expiry blocks access, including after
+ * expiry or revocation. The initial company owner receives the global
  * Standard Company Owner {@link PermissionSet}. Employees get their authority per branch through {@link UserBranch}.
  */
 @Entity
@@ -41,13 +41,14 @@ public class CompanyUser extends AuditableEntity {
     @JoinColumn(name = "permission_set_id")
     private PermissionSet permissionSet;
 
-    /**
-     * TEMPORARY permanent access link token (random UUID v4), never exposed by any view or log. Experimentation
-     * phase only; it is replaced by real authentication later. Uniqueness is enforced by the database
-     * (uq_company_user_token). {@code @Getter} is the only accessor: no DTO maps this field.
-     */
-    @Column(length = 36)
-    private String token;
+    @Column(length = 18)
+    private String salesforceAccountId;
+    @Column(length = 18)
+    private String salesforceContactId;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(length = 64)
+    private String activationHash;
+    private java.time.Instant activationExpiresAt;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)

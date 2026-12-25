@@ -19,7 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.Optional;
+import java.util.Locale;
 
 import static com.webmall.company.service.CompanyMapper.applySettings;
 import static com.webmall.company.service.CompanyMapper.blankToNull;
@@ -41,28 +41,29 @@ public class CompanyService implements CompanyLookup {
         this.ownerAccess = ownerAccess;
     }
 
-    /**
-     * Onboarding. Saves the company and publishes {@link CompanyRegisteredEvent}; the default branch and the
-     * owner user are created by listeners inside this same transaction (all-or-nothing). The owner's permanent
-     * access link is issued in the same transaction, so a successful answer always carries a persisted link.
-     *
-     * Idempotent: when the same company (same company email and legal name) is registered again for an owner that
-     * already exists, nothing is created and the existing company, owner and access link are returned. Any other
-     * request for an already registered owner email is still rejected (HTTP 409).
-     */
+    /** Internal seed data has no Salesforce identity or activation credential. */
     @Transactional
     public CompanyRegistrationView register(RegisterCompanyRequest request) {
-        String ownerEmail = request.ownerEmail().trim().toLowerCase();
-        Optional<CompanyRegistrationView> existing = ownerAccess.findActiveOwnerByEmail(ownerEmail)
-                .flatMap(owner -> companies.findById(owner.companyId()).filter(m -> sameCompany(m, request))
-                        .map(m -> registrationOf(m, owner.userId(), false)));
-        if (existing.isPresent()) {
-            return existing.get();
-        }
-        return register(request, ownerEmail);
+        return create(request, request.ownerEmail().trim().toLowerCase(Locale.ROOT), null, null);
     }
 
-    private CompanyRegistrationView register(RegisterCompanyRequest request, String ownerEmail) {
+    @Transactional
+    public CompanyRegistrationView provision(RegisterCompanyRequest request, String account, String contact, Long replace) {
+        String email = request.ownerEmail().trim().toLowerCase(Locale.ROOT);
+        return ownerAccess.existing(account, contact, email, replace)
+                .orElseGet(() -> create(request, email, account, contact));
+    }
+
+    public CompanyRegistrationView invitationStatus(String account, String contact) {
+        return ownerAccess.status(account, contact);
+    }
+
+    @Transactional
+    public void revoke(String account, String contact, long version) {
+        ownerAccess.revoke(account, contact, version);
+    }
+
+    private CompanyRegistrationView create(RegisterCompanyRequest request, String ownerEmail, String account, String contact) {
         Company company = new Company();
         company.setLegalName(request.legalName().trim());
         company.setDisplayName(request.displayName().trim());
@@ -84,20 +85,7 @@ public class CompanyService implements CompanyLookup {
         events.publishEvent(new CompanyRegisteredEvent(saved.getId(), saved.getDisplayName(),
                 saved.getMerchantType(), saved.getBusinessCategory(), saved.getCountry(), saved.getEmail(),
                 saved.getPhone(), request.ownerFullName().trim(), ownerEmail));
-        OwnerAccessProvider.OwnerRef owner = ownerAccess.findActiveOwnerByEmail(ownerEmail)
-                .orElseThrow(() -> new IllegalStateException("The owner user was not created"));
-        return registrationOf(saved, owner.userId(), true);
-    }
-
-    private CompanyRegistrationView registrationOf(Company company, Long ownerUserId, boolean created) {
-        OwnerAccessProvider.OwnerAccess access = ownerAccess.accessFor(ownerUserId, company.getId());
-        return new CompanyRegistrationView(true, created, toView(company), company.getId(), access.userId(),
-                access.accessUrl());
-    }
-
-    private static boolean sameCompany(Company company, RegisterCompanyRequest request) {
-        return company.getEmail().equalsIgnoreCase(request.email().trim())
-                && company.getLegalName().equalsIgnoreCase(request.legalName().trim());
+        return ownerAccess.provision(saved.getId(), ownerEmail, account, contact);
     }
 
     @Transactional(readOnly = true)

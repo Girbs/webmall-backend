@@ -28,6 +28,13 @@ public record RegisterCompanyRequest(
         @NotBlank @Size(max = 150) String ownerFullName,
         @NotBlank @Email @Size(max = 254) String ownerEmail) {
 
+    @AssertTrue(message = "owner first and last names may each contain at most 75 characters")
+    public boolean isOwnerNameSupported() {
+        if (ownerFullName == null) return true;
+        String[] parts = ownerFullName.trim().split(" ", 2);
+        return parts[0].length() <= 75 && (parts.length == 1 || parts[1].trim().length() <= 75);
+    }
+
     @AssertTrue(message = "select at least one sales channel")
     public boolean isAnyChannelSelected() {
         return sellsOnline || sellsInStore || offersServices;

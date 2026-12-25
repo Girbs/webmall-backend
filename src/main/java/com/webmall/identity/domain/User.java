@@ -9,8 +9,8 @@ import lombok.Setter;
 
 /**
  * The one global identity of a person. A user can be a customer, own a company and work for several companies; what
- * they may do in each lives on {@code Customer}, {@link CompanyUser} and {@link UserBranch}. No password: the identity
- * provider's subject is stored in {@code identityProviderId} once real authentication exists.
+ * they may do in each lives on {@code Customer}, {@link CompanyUser} and {@link UserBranch}. Local activation
+ * stores only an encoded password and never modifies an external identity provider subject.
  * The table is {@code app_user} because "user" is a reserved word in PostgreSQL and H2.
  */
 @Entity
@@ -34,6 +34,9 @@ public class User extends AuditableEntity {
     private String phone;
     @Column(name = "identity_provider_id", length = 120)
     private String identityProviderId;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String passwordHash;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)

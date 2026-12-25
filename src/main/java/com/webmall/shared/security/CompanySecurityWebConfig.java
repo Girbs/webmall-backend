@@ -8,18 +8,22 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class CompanySecurityWebConfig implements WebMvcConfigurer {
 
-    /** Every authenticated company-scoped endpoint lives under this prefix (registration is public onboarding). */
+    /** Every authenticated company-scoped endpoint lives under this prefix (registration has its own integration guard). */
     public static final String COMPANY_API_PATH = "/webmall/api/v1/merchants/me/**";
 
 
     private final CompanyContextInterceptor interceptor;
 
-    public CompanySecurityWebConfig(CompanyContextInterceptor interceptor) {
+    private final ProvisioningGuard guard;
+
+    public CompanySecurityWebConfig(CompanyContextInterceptor interceptor, ProvisioningGuard guard) {
+        this.guard = guard;
         this.interceptor = interceptor;
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(guard);
         registry.addInterceptor(interceptor).addPathPatterns(COMPANY_API_PATH);
     }
 }

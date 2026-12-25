@@ -22,7 +22,7 @@ class OrderTaxApiTests extends OrderTestSupport {
                 + "\"businessCategory\":\"RETAIL\",\"email\":\"tax" + n + "@orders.test\",\"country\":\"CA\","
                 + "\"currency\":\"CAD\",\"timezone\":\"America/Toronto\",\"sellsOnline\":true,\"sellsInStore\":false,"
                 + "\"offersServices\":false,\"ownerFullName\":\"Tess Taxer\",\"ownerEmail\":\"" + owner + "\"}";
-        mvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated());
+        onboard(body);
         JsonNode company = fetch("/me", owner);
         String update = "{\"legalName\":\"Tax " + n + " Ltd\",\"displayName\":\"Tax " + n + "\",\"businessCategory\":\"RETAIL\","
                 + "\"email\":\"tax" + n + "@orders.test\",\"currency\":\"CAD\",\"timezone\":\"America/Toronto\","

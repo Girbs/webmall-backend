@@ -28,7 +28,7 @@ public final class CompanyContexts {
 
     /** The context of an ACTIVE membership that holds some authority; empty otherwise. */
     public static Optional<CompanyContext> of(CompanyUser membership) {
-        if (!membership.isActive() || membership.getUser().getStatus() != RecordStatus.ACTIVE) {
+        if (membership.getActivationExpiresAt() != null || !membership.isActive() || membership.getUser().getStatus() != RecordStatus.ACTIVE) {
             return Optional.empty();
         }
         boolean owner = membership.isOwner() && membership.getPermissionSet().getStatus() == RecordStatus.ACTIVE;

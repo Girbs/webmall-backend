@@ -34,7 +34,7 @@ public class OwnerProvisioner {
     @Order(2)
     public void onCompanyRegistered(CompanyRegisteredEvent event) {
         if (users.existsByEmailIgnoreCase(event.ownerEmail())) {
-            throw new BusinessRuleException("The email " + event.ownerEmail() + " is already registered");
+            throw new BusinessRuleException("Owner identity verification required");
         }
         PermissionSet ownerSet = permissionSets.findByNameAndCustomFalse(PermissionSet.STANDARD_COMPANY_OWNER)
                 .orElseThrow(() -> new IllegalStateException(

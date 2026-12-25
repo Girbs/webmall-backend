@@ -26,7 +26,7 @@ public class CompanyContextInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true; // CORS preflight carries no credentials
         }
-        // Resolvers are tried in @Order sequence (the temporary access link first, then the dev mock user).
+        // Resolvers are tried in @Order sequence.
         Optional<CompanyContext> context = resolver.orderedStream()
                 .map(r -> r.resolve(request))
                 .flatMap(Optional::stream)

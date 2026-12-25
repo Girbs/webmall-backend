@@ -19,11 +19,35 @@ public class CompanyController {
         this.service = service;
     }
 
-    /** Public onboarding: creates the company, its default branch and its owner account (idempotent, see service). */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CompanyRegistrationView register(@Valid @RequestBody RegisterCompanyRequest request) {
-        return service.register(request);
+    public CompanyRegistrationView register(@Valid @RequestBody RegisterCompanyRequest request,
+            @RequestHeader("X-Salesforce-Account") String account,
+            @RequestHeader("X-Salesforce-Contact") String contact,
+            @RequestHeader(value = "X-Replace-Invitation", required = false) Long replace) {
+        validateIds(account, contact);
+        return service.provision(request, account, contact, replace);
+    }
+
+    @PostMapping("/invitations/status")
+    public CompanyRegistrationView status(@RequestHeader("X-Salesforce-Account") String account,
+                                          @RequestHeader("X-Salesforce-Contact") String contact) {
+        validateIds(account, contact);
+        return service.invitationStatus(account, contact);
+    }
+
+    @PostMapping("/invitations/revoke")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revoke(@RequestHeader("X-Salesforce-Account") String account,
+                       @RequestHeader("X-Salesforce-Contact") String contact,
+                       @RequestHeader("X-Replace-Invitation") long version) {
+        validateIds(account, contact);
+        service.revoke(account, contact, version);
+    }
+
+    private static void validateIds(String account, String contact) {
+        if (!account.matches("001[A-Za-z0-9]{15}") || !contact.matches("003[A-Za-z0-9]{15}"))
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
 
     /** The company of the authenticated user - the id is never taken from the URL. */

@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
 
 /**
  * Customers are shoppers: one per person, attached to no company, holding the global STANDARD_CUSTOMER permission set
- * (the basic permission to purchase). Registration is public, like company onboarding. Until real authentication
+ * (the basic permission to purchase). Customer registration is public. Until real authentication
  * exists an e-mail that is already registered (as an employee, an owner or a customer) is refused rather than
  * attached to, so nobody can create a shopper profile on someone else's identity.
  */

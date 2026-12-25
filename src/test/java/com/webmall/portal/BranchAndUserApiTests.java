@@ -36,7 +36,7 @@ class BranchAndUserApiTests extends PortalApiTestSupport {
                 + "\"country\":\"CA\",\"currency\":\"CAD\",\"timezone\":\"America/Toronto\",\"sellsOnline\":true,"
                 + "\"sellsInStore\":false,\"offersServices\":false,\"ownerFullName\":\"Olive Owner\",\"ownerEmail\":\""
                 + email + "\"}";
-        mvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated());
+        onboard(body);
         return email;
     }
 

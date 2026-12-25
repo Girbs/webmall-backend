@@ -15,7 +15,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Shared helpers for merchant-portal API tests; they run against the 'dev' profile seed data. */
-@SpringBootTest
+@SpringBootTest(properties = "webmall.provisioning.secret=integration-fixture-for-tests-only")
 @AutoConfigureMockMvc
 abstract class PortalApiTestSupport {
 
@@ -29,6 +29,28 @@ abstract class PortalApiTestSupport {
     protected MockMvc mvc;
     @Autowired
     protected ObjectMapper json;
+
+    @org.springframework.boot.test.mock.mockito.MockBean
+    protected com.webmall.identity.service.PasswordScreening screening;
+
+    protected MockHttpServletRequestBuilder provision(String body) {
+        String key = java.util.UUID.nameUUIDFromBytes(body.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .toString().replace("-", "").substring(0, 15);
+        return post(BASE).secure(true).header("Authorization", "Bearer integration-fixture-for-tests-only")
+                .header("X-Salesforce-Account", "001" + key).header("X-Salesforce-Contact", "003" + key)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    protected MockHttpServletRequestBuilder activation(String token, String password) throws Exception {
+        return post("/webmall/api/v1/access/activate").secure(true).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(java.util.Map.of("activationToken", token, "password", password)));
+    }
+
+    protected void onboard(String body) throws Exception {
+        var response = mvc.perform(provision(body)).andExpect(status().isCreated()).andReturn().getResponse();
+        String token = json.readTree(response.getContentAsString()).get("activationToken").asText();
+        mvc.perform(activation(token, "test only passphrase for onboarding")).andExpect(status().isNoContent());
+    }
 
     protected JsonNode fetch(String path, String user) throws Exception {
         String body = mvc.perform(get(BASE + path).header("X-Mock-User", user))

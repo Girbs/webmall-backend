@@ -45,8 +45,7 @@ class CompanyApiTests extends PortalApiTestSupport {
     @Test
     void registrationCreatesDefaultBranchAndOwnerAtomically() throws Exception {
         String body = REGISTRATION.formatted("Zed Ltd", "Zed Shop", "zed", "true", "zed.owner@shop.test");
-        mvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isCreated());
+        onboard(body);
 
         JsonNode branches = fetch("/me/branches", "zed.owner@shop.test");
         assertThat(branches).hasSize(1);
@@ -58,7 +57,7 @@ class CompanyApiTests extends PortalApiTestSupport {
     @Test
     void duplicateOwnerEmailRollsBackTheWholeRegistration() throws Exception {
         String body = REGISTRATION.formatted("Dup Ltd", "Dup", "dup", "true", OWNER);
-        mvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(body))
+        mvc.perform(provision(body))
                 .andExpect(status().isConflict());
         // the company row written before the failing listener must have been rolled back with it
         assertThat(fetch("/me/users", OWNER)).hasSize(3);
@@ -67,7 +66,7 @@ class CompanyApiTests extends PortalApiTestSupport {
     @Test
     void registrationRequiresAtLeastOneSalesChannel() throws Exception {
         String body = REGISTRATION.formatted("X", "X", "x", "false", "x.owner@shop.test");
-        mvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(body))
+        mvc.perform(provision(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.anyChannelSelected").exists());
     }
