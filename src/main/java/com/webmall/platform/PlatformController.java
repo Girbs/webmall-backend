@@ -36,12 +36,20 @@ public class PlatformController {
     private final String ownerEmail;
 
     public PlatformController(UserRepository users, EntityManager em, PasswordEncoder encoder,
-                              @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") long ownerId,
+                              @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") String ownerId,
                               @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
         this.users = users;
         this.em = em;
         this.encoder = encoder;
-        this.ownerId = ownerId;
+        long configuredId;
+        try {
+            configuredId = Long.parseLong(ownerId.trim());
+        } catch (NumberFormatException invalid) {
+            org.slf4j.LoggerFactory.getLogger(PlatformController.class)
+                    .error("Platform sign-in disabled. WEBMALL_PLATFORM_OWNER_ID must be a positive numeric user ID.");
+            configuredId = 0;
+        }
+        this.ownerId = configuredId;
         this.ownerEmail = ownerEmail.trim();
     }
 

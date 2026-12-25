@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name = "WEBMALL_PLATFORM_BOOTSTRAP_PASSWORD")
 class PlatformOwnerSetup implements ApplicationRunner {
+    private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(PlatformOwnerSetup.class);
     private final UserRepository users;
     private final Environment env;
     private final PasswordScreening screening;
@@ -29,13 +30,37 @@ class PlatformOwnerSetup implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        String email = env.getRequiredProperty("WEBMALL_PLATFORM_OWNER_EMAIL").trim().toLowerCase(java.util.Locale.ROOT);
+        try {
+            createOwner();
+        } catch (com.webmall.shared.exception.BusinessRuleException rejected) {
+            LOG.error("Owner setup skipped. Choose a different password.");
+        } catch (org.springframework.web.server.ResponseStatusException unavailable) {
+            LOG.error("Owner setup skipped. Password screening unavailable. Check outbound HTTPS and retry.");
+        } catch (RuntimeException failure) {
+            LOG.error("Owner setup failed ({}). Verify the database and configuration before retrying.",
+                    failure.getClass().getSimpleName());
+        }
+    }
+
+    private void createOwner() {
+        String email = env.getProperty("WEBMALL_PLATFORM_OWNER_EMAIL", "").trim().toLowerCase(java.util.Locale.ROOT);
         String password = env.getRequiredProperty("WEBMALL_PLATFORM_BOOTSTRAP_PASSWORD");
-        if (env.containsProperty("WEBMALL_PLATFORM_OWNER_ID") || email.length() > 254
-                || !email.matches("[^@\\s]+@[^@\\s]+") || users.existsByEmailIgnoreCase(email)
-                || password.codePointCount(0, password.length()) < 15 || password.length() > 1024
+        if (env.containsProperty("WEBMALL_PLATFORM_OWNER_ID")) {
+            LOG.error("Owner setup skipped. Remove the bootstrap password when an owner ID is configured.");
+            return;
+        }
+        if (email.length() > 254 || !email.matches("[^@\\s]+@[^@\\s]+")) {
+            LOG.error("Owner setup skipped. Check WEBMALL_PLATFORM_OWNER_EMAIL.");
+            return;
+        }
+        if (password.codePointCount(0, password.length()) < 15 || password.length() > 1024
                 || password.isBlank() || password.equalsIgnoreCase(email)) {
-            throw new IllegalStateException("Owner setup requires a new email, a strong password and no configured owner ID");
+            LOG.error("Owner setup skipped. Use a unique password of 15 to 1024 characters.");
+            return;
+        }
+        if (users.existsByEmailIgnoreCase(email)) {
+            LOG.error("Owner setup skipped. Email already registered. Check previous setup logs or use a new dedicated address.");
+            return;
         }
         screening.verify(password);
         var user = new User();
@@ -43,6 +68,6 @@ class PlatformOwnerSetup implements ApplicationRunner {
         user.setEmail(email);
         user.setPasswordHash(encoder.encode(password));
         users.saveAndFlush(user);
-        LoggerFactory.getLogger(getClass()).info("Created platform user ID {}. Remove bootstrap password and pin owner ID.", user.getId());
+        LOG.info("Created platform user ID {}. Remove bootstrap password and pin owner ID.", user.getId());
     }
 }
