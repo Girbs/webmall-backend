@@ -283,7 +283,11 @@ class MarketplaceTests extends OrderTestSupport {
             stockIn(owner,defaultBranchId(owner),product,"3","2");
         }
         mvc.perform(get(SHOP + "/sellers").param("q", "Example Shop"))
-                .andExpect(jsonPath("$.items[0].merchant").value("Example Shop"));
+                .andExpect(jsonPath("$.items[0].merchant").value("Example Shop"))
+                .andExpect(jsonPath("$.items[0].businessCategory").value("RETAIL"))
+                .andExpect(jsonPath("$.cities").isArray()).andExpect(jsonPath("$.total").value(1));
+        mvc.perform(get(SHOP + "/sellers").param("q","Example Shop").param("category","EVENTS"))
+                .andExpect(jsonPath("$.total").value(0)).andExpect(jsonPath("$.items").isEmpty());
         String url = SHOP + "/products?q=kettle";
         mvc.perform(get(url)).andExpect(jsonPath("$.items.length()").value(2));
         mvc.perform(get(url+"&merchant=~"+companyId(other))).andExpect(jsonPath("$.items.length()").value(1))

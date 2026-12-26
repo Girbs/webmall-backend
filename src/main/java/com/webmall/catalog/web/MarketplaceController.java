@@ -44,12 +44,12 @@ public class MarketplaceController {
             """ + SELLER_KEY + " as slug " + CATALOG;
 
     public record Seller(String slug, String merchant, String logoUrl, String tagline, String description,
-                         String website, String country, String cities) {}
-    public record Directory(List<Seller> items, boolean more) {}
+                         String website, String country, String cities, String businessCategory) {}
+    public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}
 
     private static final String RETAIL = "status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>''";
     private static final String SELLERS = "select " + SELLER_KEY + """
-             as slug,c.display_name as merchant,c.country,
+             as slug,c.display_name as merchant,c.country,c.business_category,
              case when c.storefront_published then c.logo_url end as logo_url,
              case when c.storefront_published then c.tagline end as tagline,
              case when c.storefront_published then c.description end as description,
@@ -61,14 +61,22 @@ public class MarketplaceController {
     @GetMapping("/sellers")
     public Directory sellers(@RequestParam(defaultValue="") @Size(max=120) String q,
                              @RequestParam(defaultValue="") @Size(max=120) String city,
+                             @RequestParam(defaultValue="") @Size(max=30) String category,
                              @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
                              @RequestParam(defaultValue="24") @Min(1) @Max(60) int size) {
-        String sql = SELLERS + " and position(lower(:q) in lower(c.display_name)) > 0"
+        String filters = " and position(lower(:q) in lower(c.display_name)) > 0"
+                + " and (:category='' or c.business_category=:category)"
                 + " and (:city='' or exists (select 1 from branch where company_id=c.id and "
-                + RETAIL + " and trim(city)=:city)) order by c.display_name,c.id limit :limit offset :offset";
-        var rows = db.sql(sql).param("q",q.trim()).param("city",city).param("limit",size+1)
-                .param("offset",page*size).query(Seller.class).list();
-        return new Directory(rows.subList(0, Math.min(size,rows.size())), rows.size()>size);
+                + RETAIL + " and trim(city)=:city))";
+        var params = java.util.Map.of("q", q.trim(), "city", city, "category", category);
+        var rows = db.sql(SELLERS + filters + " order by c.display_name,c.id limit :limit offset :offset")
+                .params(params).param("limit",size).param("offset",page*size).query(Seller.class).list();
+        long total = db.sql("select count(*) from company c where " + ONLINE_SELLER + filters)
+                .params(params).query(Long.class).single();
+        var cities = db.sql("select distinct trim(city) from branch where " + RETAIL
+                + " and company_id in (select c.id from company c where " + ONLINE_SELLER + ") order by 1")
+                .query(String.class).list();
+        return new Directory(rows, (long)(page+1)*size < total, total, cities);
     }
 
     @GetMapping("/sellers/{slug}")
