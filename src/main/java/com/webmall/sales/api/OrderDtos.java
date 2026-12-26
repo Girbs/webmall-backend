@@ -61,6 +61,8 @@ public final class OrderDtos {
     public record Basket(@NotBlank @Size(max=80) String merchant, @NotNull Long addressId,
                          @NotEmpty @Size(max=100) List<@NotNull @Valid OrderLineRequest> lines) {}
 
+    public record GroupCheckout(@NotNull @Size(min=2,max=25) List<@Valid @NotNull Confirmation> orders) {}
+
     public record Confirmation(@NotNull @Valid Basket basket, @NotBlank @Size(max=60) String clientReference,
                                @NotBlank String currency, @NotNull BigDecimal total) {}
 

@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 @Component
-public class RecoveryMail {
+public class RecoveryMail implements com.webmall.identity.api.SellerMail {
     private final HttpClient client;
     private final Optional<SesV2Client> ses;
     private final String provider;
@@ -101,7 +101,21 @@ public class RecoveryMail {
                         : "Your Webmall password changed and previous sessions ended. Contact Webmall support if this was unexpected.");
     }
 
+    @Override
+    public void orderPlaced(String recipient, String reference, String amount, long orderId) {
+        if (!enabled() || recipient == null || recipient.isBlank())
+            throw new IllegalStateException("Seller notifications unavailable");
+        send(recipient, "New Webmall order " + reference,
+                "A customer placed order " + reference + ".\nOrder total: " + amount
+                + "\n\nOpen Orders in the Merchant Portal to review the items, payment status and delivery details."
+                + "\n" + origin + "/\n\nThis notification does not confirm payment.", "seller-order-" + orderId);
+    }
+
     private void send(String email, String subject, String text) {
+        send(email, subject, text, null);
+    }
+
+    private void send(String email, String subject, String text, String keyId) {
         if ("ses".equals(provider)) {
             var message = SendEmailRequest.builder().fromEmailAddress(from)
                     .destination(d -> d.toAddresses(email))
@@ -113,9 +127,11 @@ public class RecoveryMail {
         }
         try {
             var body = json.writeValueAsBytes(Map.of("from", from, "to", List.of(email), "subject", subject, "text", text));
-            var request = HttpRequest.newBuilder(URI.create("https://api.resend.com/emails"))
+            var builder = HttpRequest.newBuilder(URI.create("https://api.resend.com/emails"))
                     .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + key)
-                    .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+                    .header("Content-Type", "application/json");
+            if (keyId != null) builder.header("Idempotency-Key", keyId);
+            var request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
             int status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
             if (status / 100 == 2) return;
         } catch (InterruptedException e) {

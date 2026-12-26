@@ -11,6 +11,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.test.context.TestPropertySource(properties="webmall.orders.mail-start-ms=3600000")
 class MarketplaceTests extends OrderTestSupport {
     private static final String SHOP = "/webmall/api/v1/marketplace";
     private static final String AUTH = "/webmall/api/v1/customers";
@@ -317,5 +318,54 @@ class MarketplaceTests extends OrderTestSupport {
         assertThat(onHand(OWNER,branch,product)).isEqualByComparingTo("1");
         mvc.perform(post(path+"confirm").header("X-Mock-User",user).contentType("application/json")
                 .content(request.replace("review-test","new-order"))).andExpect(status().isConflict());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.webmall.sales.service.SellerOrderMail sellerMail;
+
+    @Test
+    void groupedCheckoutRollsBackTogetherAndOnlyQueuesNewOrders() throws Exception {
+        String other = "group-owner@example.org";
+        onboard("""
+                {"legalName":"Group Test Ltd","displayName":"Group Shop","merchantType":"ENTERPRISE",
+                 "businessCategory":"RETAIL","email":"group-shop@example.org","country":"CA",
+                 "currency":"CAD","timezone":"America/Toronto","sellsOnline":true,"sellsInStore":true,
+                 "offersServices":false,"ownerFullName":"Group Owner","ownerEmail":"group-owner@example.org"}
+                """);
+        String user = shopper();
+        long address = addressOf(user);
+        var batch = json.createObjectNode();
+        var orders = batch.putArray("orders");
+        for (String owner : new String[]{OWNER, other}) {
+            long product = pricedProduct(owner, "UNIT","11");
+            stockIn(owner, defaultBranchId(owner), product, "3","2");
+            var entry = orders.addObject().put("clientReference","split-"+product);
+            var basket = entry.putObject("basket").put("merchant",sellerKey(product)).put("addressId",address);
+            basket.putArray("lines").addObject().put("productId",product).put("quantity",2);
+            var quote = mvc.perform(post(ORDERS+"/quote").header("X-Mock-User",user)
+                    .contentType("application/json").content(basket.toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            var result = json.readTree(quote.getContentAsString());
+            entry.put("currency",result.path("currency").asText()).put("total",result.path("total").decimalValue());
+        }
+        var correct = batch.toString();
+        ((com.fasterxml.jackson.databind.node.ObjectNode)orders.get(1)).put("total",0);
+        mvc.perform(post(ORDERS+"/confirm-group").header("X-Mock-User",user)
+                .contentType("application/json").content(batch.toString())).andExpect(status().isConflict());
+        String count = "select count(*) from seller_order_mail m join sales_order o on m.order_id=o.id where o.client_reference like 'split-%'";
+        assertThat(jdbc.queryForObject(count,Integer.class)).isZero();
+        for(int i=0;i<2;i++)
+            mvc.perform(post(ORDERS+"/confirm-group").header("X-Mock-User",user)
+                    .contentType("application/json").content(correct)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(2));
+        assertThat(jdbc.queryForObject(count,Integer.class)).isEqualTo(2);
+        doThrow(new IllegalStateException()).doNothing().when(mail)
+                .orderPlaced(eq("group-shop@example.org"),anyString(),anyString(),anyLong());
+        sellerMail.deliver();
+        assertThat(jdbc.queryForObject(count,Integer.class)).isOne();
+        jdbc.update("update seller_order_mail set due_at=current_timestamp where attempts=1");
+        sellerMail.deliver();
+        verify(mail,times(2)).orderPlaced(eq("group-shop@example.org"),anyString(),startsWith("CAD "),anyLong());
+        assertThat(jdbc.queryForObject(count,Integer.class)).isZero();
     }
 }

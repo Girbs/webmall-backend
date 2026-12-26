@@ -1,6 +1,7 @@
 package com.webmall.sales.web;
 
 import com.webmall.sales.api.OrderDtos.Basket;
+import com.webmall.sales.api.OrderDtos.GroupCheckout;
 import com.webmall.sales.api.OrderDtos.Confirmation;
 import com.webmall.sales.api.OrderDtos.Quote;
 import com.webmall.sales.api.OrderDtos.CustomerOrderView;
@@ -29,6 +30,11 @@ public class CustomerOrderController {
 
     @PostMapping("/confirm")
     public CustomerOrderView confirm(@Valid @RequestBody Confirmation request) { return orders.confirm(request); }
+
+    @PostMapping("/confirm-group")
+    public List<CustomerOrderView> confirmGroup(@Valid @RequestBody GroupCheckout request) {
+        return orders.confirmGroup(request.orders());
+    }
 
     @GetMapping
     public List<CustomerOrderView> list() {

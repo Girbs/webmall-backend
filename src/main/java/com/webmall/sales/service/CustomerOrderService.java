@@ -46,6 +46,7 @@ public class CustomerOrderService {
     public record Placed(CustomerOrderView order, boolean created) {
     }
 
+    private final SellerOrderMail notifications;
     private final SalesOrderRepository orders;
     private final OrderCanceller canceller;
     private final ProductLookup products;
@@ -58,7 +59,8 @@ public class CustomerOrderService {
     public CustomerOrderService(SalesOrderRepository orders, OrderCanceller canceller, ProductLookup products,
                                 CompanyLookup companies, CustomerLookup customerLookup, BranchLookup branchLookup,
                                 OrderAssembly assembly,
-                                CustomerAccessPolicy accessPolicy) {
+                                CustomerAccessPolicy accessPolicy, SellerOrderMail notifications) {
+        this.notifications = notifications;
         this.orders = orders;
         this.canceller = canceller;
         this.products = products;
@@ -110,7 +112,9 @@ public class CustomerOrderService {
         }
 
         SalesOrder order = prepare(request, ctx, clientReference, false);
-        return new Placed(view(orders.saveAndFlush(order)), true);
+        orders.saveAndFlush(order);
+        notifications.enqueue(order.getId());
+        return new Placed(view(order), true);
     }
 
     private SalesOrder prepare(PlaceOrderRequest request, CustomerContext ctx, String clientReference, boolean preview) {
@@ -144,6 +148,28 @@ public class CustomerOrderService {
             throw new BusinessRuleException("Prices have changed. Review the updated order before placing it.");
         }
         return result;
+    }
+
+    @Transactional
+    public List<CustomerOrderView> confirmGroup(List<Confirmation> requests) {
+        var ctx = accessPolicy.require(Permission.ORDER_PLACE);
+        customerLookup.lockForOrdering(ctx.customerId());
+        // Lock inventory in consistent company order even when bags were assembled differently.
+        var sellers = new java.util.TreeMap<Long, Confirmation>();
+        var keys = new java.util.HashSet<String>();
+        var address = requests.get(0).basket().addressId();
+        int reused = 0;
+        for (var entry : requests) {
+            var basket = entry.basket();
+            Long company = companies.storefrontId(basket.merchant());
+            String key = entry.clientReference().trim();
+            if (!address.equals(basket.addressId()) || sellers.put(company, entry) != null || !keys.add(key))
+                throw new BusinessRuleException("Review the sellers and delivery address before placing orders.");
+            if (orders.findByCustomerIdAndClientReference(ctx.customerId(), key).isPresent()) reused++;
+        }
+        if (reused != 0 && reused != requests.size())
+            throw new BusinessRuleException("Some orders already exist. Check your order history.");
+        return sellers.values().stream().map(this::confirm).toList();
     }
 
     private CustomerOrderView view(SalesOrder order) {
