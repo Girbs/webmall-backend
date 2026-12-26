@@ -94,6 +94,12 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                 + "\n\nIf you did not request this, ignore this email.\nWebmall Marketplace");
     }
 
+    public void communityNotice(String email) {
+        if (customerEnabled()) send(email, "New activity in WebMall Community",
+                "Sign in to review your notifications at " + marketplace + "/community?view=notifications"
+                        + "\nYou can turn off these emails in Community notifications.");
+    }
+
     public void customerNotice(String email, boolean welcome) {
         if (!customerEnabled()) throw new IllegalStateException("Customer email unavailable");
         send(email, welcome ? "Welcome to Webmall" : "Your Webmall password changed",

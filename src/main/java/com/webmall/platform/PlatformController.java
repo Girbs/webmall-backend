@@ -119,12 +119,7 @@ public class PlatformController {
     @GetMapping("/directory")
     @Transactional(readOnly = true)
     public Directory directory(HttpServletRequest request) {
-        var session = request.getSession(false);
-        if (session == null || !(session.getAttribute(PRINCIPAL) instanceof Principal principal)
-                || principal.id() != ownerId || !principal.expires().isAfter(Instant.now()))
-            throw new UnauthenticatedException();
-        var user = owner();
-        if (principal.version() != user.getVersion()) throw new UnauthenticatedException();
+        var user = authenticatedOwner(request);
         return new Directory(user.getFullName(),
                 em.createQuery("select c.id,c.displayName,c.legalName,c.email,c.status from Company c order by c.displayName,c.id",
                         CompanyRow.class).getResultList(),
@@ -132,6 +127,46 @@ public class PlatformController {
                         select b.id,b.companyId,b.name,b.code,b.type,b.defaultBranch,b.city,b.status
                         from Branch b order by b.name,b.id
                         """, BranchRow.class).getResultList());
+    }
+
+    private User authenticatedOwner(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null || !(session.getAttribute(PRINCIPAL) instanceof Principal principal)
+                || principal.id() != ownerId || !principal.expires().isAfter(Instant.now()))
+            throw new UnauthenticatedException();
+        var user = owner();
+        if (principal.version() != user.getVersion()) throw new UnauthenticatedException();
+        return user;
+    }
+
+    public record Flag(long post, String author, String text, String reason) {}
+    @GetMapping("/community/reports")
+    @Transactional(readOnly=true)
+    public List<Flag> reports(HttpServletRequest request) {
+        authenticatedOwner(request);
+        List<?> rows=em.createNativeQuery("""
+            select p.id,p.author,p.body,r.reason from social_report r join social_post p on p.id=r.post
+            where r.decision is null order by r.created limit 100
+            """).getResultList();
+        return rows.stream().map(item -> {
+            Object[] row=(Object[]) item;
+            return new Flag(((Number)row[0]).longValue(),(String)row[1],(String)row[2],(String)row[3]);
+        }).toList();
+    }
+
+    public record Decision(boolean remove) {}
+    @PostMapping(value="/community/reports/{id}",consumes="application/json")
+    @Transactional
+    public void review(HttpServletRequest request,@PathVariable long id,@RequestBody Decision action) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        authenticatedOwner(request);
+        String decision=action.remove() ? "removed" : "dismissed";
+        int count=em.createNativeQuery("update social_report set decision=:decision where post=:id and decision is null")
+                .setParameter("id",id).setParameter("decision",decision).executeUpdate();
+        if (count==0) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (action.remove()) em.createNativeQuery("update social_post set removed=true where id=:id")
+                .setParameter("id",id).executeUpdate();
+        LOG.info("Community moderation owner={} post={} decision={}",ownerId,id,decision);
     }
 
     @PostMapping(value = "/logout", consumes = "application/json")
