@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.webmall.identity.security.MerchantSessions;
+import com.webmall.identity.service.PasswordRecovery;
+import com.webmall.shared.security.UnauthenticatedException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -31,7 +33,11 @@ public class SessionController {
 
     private final MerchantSessions sessions;
 
-    public SessionController(MerchantSessions sessions, @Value("${webmall.security.mock-auth.enabled:false}") boolean mockAuthentication) {
+    private final PasswordRecovery passwords;
+
+    public SessionController(MerchantSessions sessions, PasswordRecovery passwords,
+                             @Value("${webmall.security.mock-auth.enabled:false}") boolean mockAuthentication) {
+        this.passwords = passwords;
         this.sessions = sessions;
         this.mockAuthentication = mockAuthentication;
     }
@@ -50,6 +56,21 @@ public class SessionController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(HttpServletRequest request) {
         MerchantSessions.checkTransport(request);
+        var session = request.getSession(false);
+        if (session != null) session.invalidate();
+    }
+
+    public record ChangePassword(@NotBlank @Size(max = 1024) String currentPassword,
+                                 @NotBlank @Size(max = 1024) String newPassword) {
+        @Override public String toString() { return "ChangePassword[redacted]"; }
+    }
+
+    @PostMapping(value = "/me/password", consumes = "application/json")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changePassword(@Valid @RequestBody ChangePassword body, HttpServletRequest request) {
+        // A demo identity alone must never authorize a credential change.
+        var context = sessions.resolve(request).orElseThrow(UnauthenticatedException::new);
+        passwords.change(context, body.currentPassword(), body.newPassword());
         var session = request.getSession(false);
         if (session != null) session.invalidate();
     }

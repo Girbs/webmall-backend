@@ -6,6 +6,8 @@ import com.webmall.identity.repository.CompanyUserRepository;
 import com.webmall.identity.security.MerchantSessions;
 import com.webmall.shared.exception.BusinessRuleException;
 import com.webmall.shared.security.UnauthenticatedException;
+import com.webmall.shared.security.CompanyContext;
+import com.webmall.shared.exception.ForbiddenException;
 import jakarta.annotation.PreDestroy;
 import jakarta.persistence.EntityManager;
 import org.slf4j.LoggerFactory;
@@ -152,15 +154,49 @@ public class PasswordRecovery {
                     """, encoded, user.getId(), user.getVersion(), hash);
             if (updated != 1) throw new UnauthenticatedException();
         });
+        notifyChange(invite.email());
+    }
+
+    public void change(CompanyContext context, String current, String password) {
+        throttle("change:" + context.userId());
+        var owner = tx.execute(status -> currentOwner(context));
+        var user = owner.getUser();
+        if (!encoder.matches(current, user.getPasswordHash()))
+            throw new ForbiddenException("The current password is incorrect.");
+        if (current.equals(password)) throw new BusinessRuleException("Choose a different password");
+        var invite = new AccessLinkService.Invitation(companies.getView(context.companyId()).displayName(),
+                context.fullName(), context.email());
+        String encoded = encode(password, invite);
+        tx.executeWithoutResult(status -> {
+            var fresh = currentOwner(context);
+            if (fresh.revision() != owner.revision()) throw new UnauthenticatedException();
+            int changed = db.update("""
+                    update app_user set password_hash=?, reset_hash=null, reset_expires_at=null,
+                        version=version+1, updated_at=current_timestamp where id=? and version=?
+                    """, encoded, context.userId(), user.getVersion());
+            if (changed != 1) throw new UnauthenticatedException();
+        });
+        notifyChange(context.email());
+    }
+
+    private CompanyUser currentOwner(CompanyContext context) {
+        em.clear();
+        var owner = eligible(context.email());
+        if (owner == null || !owner.getUser().getId().equals(context.userId())
+                || !owner.getCompanyId().equals(context.companyId())) throw new UnauthenticatedException();
+        return owner;
+    }
+
+    private void notifyChange(String email) {
         try {
-            mail.confirmation(invite.email());
+            mail.confirmation(email);
         } catch (RuntimeException failure) {
             LOG.error("Password changed but notification could not be sent.");
         }
     }
 
     public String encode(String password, AccessLinkService.Invitation invite) {
-        if (password.codePointCount(0, password.length()) < 15 || password.isBlank()
+        if (password.codePointCount(0, password.length()) < 8 || password.isBlank()
                 || password.equalsIgnoreCase(invite.email()) || password.equalsIgnoreCase(invite.companyName())
                 || password.equalsIgnoreCase(invite.merchantName()))
             throw new BusinessRuleException("Choose a different password");

@@ -21,7 +21,7 @@ class RecoveryTests extends PortalApiTestSupport {
     @MockBean RecoveryMail mail;
     @Autowired JdbcTemplate db;
     static final String EMAIL = "recover+shop@partner.test";
-    static final String PASSWORD = "new passphrase for a merchant";
+    static final String PASSWORD = "aB3x9Pq7";
     static final String ROOT = "/webmall/api/v1/access/";
 
     private void request(String email) throws Exception {
@@ -35,6 +35,37 @@ class RecoveryTests extends PortalApiTestSupport {
         return mvc.perform(post(ROOT + "reset-password").secure(true).contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("token", token, "password", password))))
                 .andReturn().getResponse().getStatus();
+    }
+
+    @Test void changeRequiresCurrentPasswordAndRevokesSessionsAndResetLink() throws Exception {
+        when(mail.enabled()).thenReturn(true);
+        String email = "change@partner.test";
+        onboard("""
+                {"legalName":"Change Ltd","displayName":"Change","merchantType":"ENTERPRISE","businessCategory":"RETAIL",
+                 "email":"change@partner.test","country":"CA","currency":"CAD","timezone":"America/Toronto",
+                 "sellsOnline":true,"ownerFullName":"Pat Partner","ownerEmail":"change@partner.test"}""");
+        String old = "test only passphrase for onboarding";
+        var login = post(BASE + "/login").secure(true).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("email", email, "password", old)));
+        var first = (MockHttpSession) mvc.perform(login).andReturn().getRequest().getSession(false);
+        var second = (MockHttpSession) mvc.perform(login).andReturn().getRequest().getSession(false);
+        request(email);
+        var token = ArgumentCaptor.forClass(String.class);
+        verify(mail, timeout(3000)).invitation(eq(email), token.capture());
+        String body = json.writeValueAsString(Map.of("currentPassword", old, "newPassword", PASSWORD));
+        var change = post(BASE + "/me/password").secure(true).contentType("application/json");
+        mvc.perform(change.content(body).header("X-Mock-User", email)).andExpect(status().isUnauthorized());
+        mvc.perform(change.session(first).content(body.replace(old, "incorrect"))).andExpect(status().isForbidden());
+        mvc.perform(change.session(first).content(body.replace(PASSWORD, old))).andExpect(status().isConflict());
+        mvc.perform(change.session(first).content(body)).andExpect(status().isNoContent());
+        assertThat(first.isInvalid()).isTrue();
+        mvc.perform(get(BASE + "/me/session").secure(true).session(second)).andExpect(status().isUnauthorized());
+        assertThat(reset(token.getValue(), PASSWORD)).isEqualTo(401);
+        mvc.perform(login).andExpect(status().isUnauthorized());
+        mvc.perform(post(BASE + "/login").secure(true).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("email", email, "password", PASSWORD))))
+                .andExpect(status().isNoContent());
+        verify(mail).confirmation(email);
     }
 
     @Test void recoveryRotatesLinksAndInvalidatesSessions() throws Exception {
@@ -60,7 +91,7 @@ class RecoveryTests extends PortalApiTestSupport {
         String second = tokens.getValue();
         assertThat(second).isNotEqualTo(first);
         assertThat(reset(first, PASSWORD)).isEqualTo(401);
-        assertThat(reset(second, "short")).isEqualTo(409);
+        assertThat(reset(second, "aB3x9Pq")).isEqualTo(409);
         mvc.perform(get(BASE + "/me/session").secure(true).session(session)).andExpect(status().isOk());
         var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
