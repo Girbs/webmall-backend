@@ -7,12 +7,10 @@ import com.webmall.shared.exception.BusinessRuleException;
 import com.webmall.shared.security.UnauthenticatedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 
@@ -32,8 +30,13 @@ public class CustomerAccess {
 
     public void limitSource(String address) { recovery.throttleCustomer("source:" + address, 100); }
 
+    public static class EmailUnavailable extends RuntimeException {}
+
     private void checkMail(String email) {
-        if (!mail.customerEnabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        if (!mail.customerEnabled()) {
+            log.error("Customer email unavailable. Check WEBMALL_MARKETPLACE_ORIGIN, mail provider, sender and credentials.");
+            throw new EmailUnavailable();
+        }
         limit("mail:" + email);
     }
 

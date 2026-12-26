@@ -97,12 +97,21 @@ class MarketplaceTests extends OrderTestSupport {
     }
 
     @Test
+    void unavailableMailIsIdentifiedWithoutExposingConfiguration() throws Exception {
+        when(mail.customerEnabled()).thenReturn(false);
+        mvc.perform(post(AUTH+"/resend").secure(true).contentType("application/json")
+                .content("{\"email\":\"customer@example.org\"}"))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("EMAIL_UNAVAILABLE"));
+    }
+
+    @Test
     void duplicateSignupExpiryResendAndLogout() throws Exception {
         when(mail.customerEnabled()).thenReturn(true);
         String email = CustomerApiTests.uniqueEmail();
         String address = "{\"email\":\"" + email + "\"";
         String pass = ",\"password\":\"green bicycle sunrise\"}";
         String signup = address + ",\"firstName\":\"Sam\",\"lastName\":\"Lee\",\"acceptTerms\":true" + pass;
+        call("register",signup.replace(email,"shopper@incomplete"),400);
         call("register",signup.replace("true","false"),400);
         call("register",signup,202);
         var token = ArgumentCaptor.forClass(String.class);

@@ -23,13 +23,21 @@ public class CustomerAccessController {
     private final CustomerSessions sessions;
 
     public record Signup(@NotBlank @Size(max=75) String firstName, @NotBlank @Size(max=75) String lastName,
-                         @NotBlank @Email @Size(max=254) String email, @NotBlank @Size(min=8,max=256) String password,
+                         @NotBlank @Email @Size(max=254) @Pattern(regexp=".+@[^@]+\\.[^@.]+", message="Enter a complete email address") String email,
+                         @NotBlank @Size(min=8,max=256) String password,
                          @AssertTrue boolean acceptTerms) {}
     public record EmailRequest(@NotBlank @Email @Size(max=254) String email) {}
     public record Credentials(@NotBlank @Email @Size(max=254) String email, @NotBlank @Size(max=256) String password) {}
     public record Link(@NotNull @Pattern(regexp="[A-Za-z0-9_-]{43}") String token,
                        @NotBlank @Size(min=8,max=256) String password) {}
     public record Change(@NotBlank @Size(max=256) String current, @NotBlank @Size(min=8,max=256) String password) {}
+
+    @ExceptionHandler(CustomerAccess.EmailUnavailable.class)
+    public org.springframework.http.ProblemDetail emailUnavailable() {
+        var problem = org.springframework.http.ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
+        problem.setProperty("code", "EMAIL_UNAVAILABLE");
+        return problem;
+    }
 
     @ModelAttribute
     void secure(HttpServletRequest request, HttpServletResponse response) {
