@@ -20,9 +20,11 @@ import static com.webmall.company.api.CompanyLookup.SELLER_KEY;
 @Transactional
 public class NetworkController extends CommunityApi {
     private final CommunityUpdates updates;
-    public NetworkController(JdbcClient db, CommunityAccess access, CommunityUpdates updates) {
+    private final com.webmall.identity.service.RecoveryMail mail;
+    public NetworkController(JdbcClient db, CommunityAccess access, CommunityUpdates updates, com.webmall.identity.service.RecoveryMail mail) {
         super(db,access);
         this.updates=updates;
+        this.mail=mail;
     }
 
     @GetMapping(value="/updates", produces="text/event-stream")
@@ -76,9 +78,15 @@ public class NetworkController extends CommunityApi {
         if (viewer.handle().isEmpty()) {
             if (db.sql("select handle from social_profile where handle=?").param(p.handle()).query(String.class).optional().isPresent())
                 throw new ResponseStatusException(HttpStatus.CONFLICT);
+            if (business) lockCompany(viewer.company());
             db.sql("insert into social_profile(handle,user_id,company_id,label,headline,city,bio,interests,career,private_mode) values(?,?,?,?,?,?,?,?,?,?)")
                     .params(p.handle(),business ? null : viewer.user(),business ? viewer.company() : null,label,
                             p.headline(),p.city(),p.bio(),p.interests(),p.career(),p.privateMode()).update();
+            if (business) {
+                db.sql("insert into social_edge(actor,target,kind) select actor,?,'follow' from social_store_follow where company_id=?")
+                        .params(p.handle(),viewer.company()).update();
+                db.sql("delete from social_store_follow where company_id=?").param(viewer.company()).update();
+            }
         } else {
             check(viewer.actor().equals(p.handle()));
             db.sql("update social_profile set label=?,headline=?,city=?,bio=?,interests=?,career=?,private_mode=? where handle=?")
@@ -111,6 +119,19 @@ public class NetworkController extends CommunityApi {
     record Person(String handle,String label,String headline,String city,String bio,String interests,String career,
                   boolean privateMode,String slug,long followers,boolean following,boolean connected,boolean requested,
                   boolean incoming,boolean muted,boolean avatar,boolean cover) {}
+
+    record Address(@NotBlank @Email @Size(max=254) @Pattern(regexp="[^\\s@]+@[^\\s@]+\\.[^\\s@.]+") String email) {}
+
+    @PostMapping(value="/people/search",consumes="application/json")
+    List<Person> byEmail(@RequestAttribute Viewer viewer,@Valid @RequestBody Address address) {
+        viewer.actor();
+        return db.sql("""
+            select a.handle from social_profile a join app_user u on a.user_id=u.id
+            where lower(u.email)=lower(:email) and
+            """+DETAILS+" and "+visible("a.handle"))
+            .param("email",address.email()).param("me",viewer.handle()).query(String.class).optional()
+            .map(handle->people(viewer,"",handle,"")).orElse(List.of());
+    }
 
     @GetMapping("/people")
     List<Person> people(@RequestAttribute Viewer viewer,@RequestParam(defaultValue="") @Size(max=100) String q,
@@ -158,24 +179,31 @@ public class NetworkController extends CommunityApi {
     @PostMapping(value="/relationship",consumes="application/json")
     void edge(@RequestAttribute Viewer viewer,@Valid @RequestBody Edge edge) {
         String me=viewer.actor(), other=edge.target(), kind=edge.kind();
-        db.sql("select handle from social_profile where handle in (?,?) order by handle for update")
-                .params(me,other).query(String.class).list();
+        lockPair(me,other);
         if (!edge.enable()) {
             db.sql("delete from social_edge where actor=? and target=? and kind=?").params(me,other,kind).update();
             if (kind.equals("connect")) db.sql("delete from social_edge where actor=? and target=? and kind='connect'").params(other,me).update();
             return;
         }
         access.person(me,other);
-        if (kind.equals("block"))
+        if (kind.equals("block")) {
+            resolveInvites(me,other);
             db.sql("delete from social_edge where (actor=? and target=?) or (actor=? and target=?)").params(me,other,other,me).update();
+        }
         if (kind.equals("connect")) {
+            if(connectedAlready(me,other)) return;
             access.require(db.sql("delete from social_edge where actor=? and target=? and kind='request'").params(other,me).update()==1);
-            db.sql("delete from social_edge where actor=? and target=? and kind='request'").params(me,other).update();
-            db.sql("insert into social_edge values(?,?,'connect')").params(other,me).update();
+            connect(me,other);
+            return;
         }
         if (db.sql("insert into social_edge select ?,?,? where not exists(select 1 from social_edge where actor=? and target=? and kind=?)")
                 .params(me,other,kind,me,other,kind).update()==1 && !Set.of("block","mute").contains(kind))
             access.notify(me,other,kind,null);
+    }
+
+    private boolean connectedAlready(String me,String other) {
+        return db.sql("select actor from social_edge where actor=? and target=? and kind='connect'")
+                .params(me,other).query(String.class).optional().isPresent();
     }
 
     record Circle(String id,String creator,String title,String rules,boolean closed,Boolean approved) {}
@@ -319,5 +347,125 @@ public class NetworkController extends CommunityApi {
         return db.sql("select n.id,n.actor,n.kind,n.post,n.seen,n.created from social_notice n where n.recipient=:me and "
                 +visible("n.actor")+" and (n.post is null or exists(select 1 from social_post p where p.id=n.post and "
                 +READ+")) order by n.id desc limit 80").param("me",viewer.actor()).query(Notice.class).list();
+    }
+    private void lockCompany(long id) {
+        db.sql("select id from company where id=? for update").param(id).query(Long.class).single();
+    }
+
+    record Store(String slug,String merchant,String handle,boolean following) {}
+
+    @GetMapping("/stores")
+    List<Store> stores(@RequestAttribute Viewer viewer,@RequestParam(defaultValue="") String slug) {
+        return db.sql("""
+            select * from (select SELLER_KEY as slug,c.display_name as merchant,a.handle,
+            (exists(select 1 from social_store_follow s where s.company_id=c.id and s.actor=:me)
+             or exists(select 1 from social_edge e where e.actor=:me and e.target=a.handle and e.kind='follow')) as following
+            from company c left join social_profile a on a.company_id=c.id
+            where ONLINE and (:slug='' or SELLER_KEY=:slug)
+            and (a.handle is null or (DETAILS and VISIBLE))) stores where :slug<>'' or following order by merchant
+            """.replace("ONLINE",com.webmall.company.api.CompanyLookup.ONLINE_SELLER)
+                .replace("SELLER_KEY",SELLER_KEY).replace("DETAILS",DETAILS).replace("VISIBLE",visible("a.handle"))
+                ).param("me",viewer.handle()).param("slug",slug).query(Store.class).list();
+    }
+
+    record StoreChange(@NotBlank @Size(max=254) String slug,boolean follow) {}
+    @PostMapping(value="/stores",consumes="application/json")
+    void followStore(@RequestAttribute Viewer viewer,@Valid @RequestBody StoreChange change) {
+        String actor=viewer.actor();
+        var id=db.sql("select c.id from company c where "+SELLER_KEY+"=? and "+com.webmall.company.api.CompanyLookup.ONLINE_SELLER)
+                .param(change.slug()).query(Long.class).optional().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+        lockCompany(id);
+        var store=stores(viewer,change.slug()).stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if(store.following()==change.follow()) return;
+        if(store.handle()!=null) edge(viewer,new Edge(store.handle(),"follow",change.follow()));
+        else if(change.follow()) db.sql("insert into social_store_follow values(?,?)").params(actor,id).update();
+        else db.sql("delete from social_store_follow where actor=? and company_id=?").params(actor,id).update();
+    }
+    private void lockPair(String me,String other) {
+        db.sql("select handle from social_profile where handle in (?,?) order by handle for update")
+                .params(me,other).query(String.class).list();
+    }
+
+    private void resolveInvites(String me,String other) {
+        db.sql("select a.handle,u.email from social_profile a join app_user u on a.user_id=u.id where a.handle in (?,?)")
+                .params(me,other).query((rs,n)->Map.entry(rs.getString(1),rs.getString(2))).list()
+                .forEach(person->db.sql("update social_invite set resolved=true where sender=? and recipient_hash=?")
+                        .params(person.getKey().equals(me)?other:me,digest(person.getValue())).update());
+    }
+
+    private void connect(String me,String other) {
+        resolveInvites(me,other);
+        if (connectedAlready(me,other)) return;
+        db.sql("delete from social_edge where kind='request' and ((actor=? and target=?) or (actor=? and target=?))")
+                .params(me,other,other,me).update();
+        db.sql("insert into social_edge values(?,?,'connect'),(?,?,'connect')").params(me,other,other,me).update();
+        access.notify(me,other,"connect",null);
+    }
+
+    private String recipient(Viewer viewer) {
+        viewer.actor();
+        return db.sql("select u.email from app_user u join social_profile a on u.id=a.user_id where a.handle=? and u.id=?")
+                .params(viewer.handle(),viewer.user()).query(String.class).optional()
+                .orElseThrow(()->new ResponseStatusException(HttpStatus.FORBIDDEN));
+    }
+
+    private static String digest(String email) {
+        try {
+            var sha=java.security.MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(sha.digest(email.strip().toLowerCase(Locale.ROOT)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch(java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    @PostMapping(value="/invitations",consumes="application/json")
+    void invite(@RequestAttribute Viewer viewer,@Valid @RequestBody Address address) {
+        String me=viewer.actor();
+        String hash=digest(address.email());
+        check(!hash.equals(digest(recipient(viewer))));
+        db.sql("select handle from social_profile where handle=? for update").param(me).query(String.class).single();
+        var yesterday=java.sql.Timestamp.from(Instant.now().minusSeconds(86400));
+        if(db.sql("select count(*) from social_invite where sender=? and sent_at>?")
+                .params(me,yesterday).query(Long.class).single()>=10)
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        if(db.sql("select count(*) from social_invite where sender=? and recipient_hash=? and sent_at>?")
+                .params(me,hash,yesterday).query(Long.class).single()>0) return;
+        boolean unavailable=db.sql("""
+            select count(*) from social_profile a join app_user u on a.user_id=u.id
+            join social_edge e on ((e.actor=a.handle and e.target=?) or (e.target=a.handle and e.actor=?))
+            where lower(u.email)=lower(?) and e.kind in ('connect','block')
+            """).params(me,me,address.email()).query(Long.class).single()>0;
+        if(unavailable) return;
+        db.sql("delete from social_invite where sender=? and recipient_hash=?").params(me,hash).update();
+        db.sql("insert into social_invite(sender,recipient_hash,sent_at,expires_at) values(?,?,current_timestamp,?)")
+                .params(me,hash,java.sql.Timestamp.from(Instant.now().plusSeconds(604800))).update();
+        try {
+            mail.communityInvitation(address.email(),me);
+        } catch(RuntimeException failure) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    @GetMapping("/invitations")
+    List<String> invitations(@RequestAttribute Viewer viewer) {
+        return db.sql("""
+            select i.sender from social_invite i where i.recipient_hash=:hash and not i.resolved and i.expires_at>current_timestamp
+            and not exists(select 1 from social_edge where actor=:me and target=i.sender and kind='connect') and
+            """ + visible("i.sender")+" order by i.sent_at desc limit 100")
+                .param("hash",digest(recipient(viewer))).param("me",viewer.actor()).query(String.class).list();
+    }
+
+    record Answer(@NotBlank @Size(max=30) String sender,boolean accept) {}
+    @PostMapping(value="/invitations/respond",consumes="application/json")
+    void respond(@RequestAttribute Viewer viewer,@Valid @RequestBody Answer answer) {
+        String me=viewer.actor(),sender=answer.sender();
+        lockPair(me,sender);
+        access.person(me,sender);
+        access.require(db.sql("""
+            update social_invite set resolved=true where sender=? and recipient_hash=? and not resolved
+            and expires_at>current_timestamp
+            """).params(sender,digest(recipient(viewer))).update()==1);
+        if(answer.accept()) connect(me,sender);
     }
 }

@@ -23,8 +23,10 @@ class CommunityTests extends OrderTestSupport {
     }
     private static final String ROOT="/webmall/api/v1/community/";
     private MockHttpSession join(String handle) throws Exception {
+        return join(handle,CustomerApiTests.uniqueEmail());
+    }
+    private MockHttpSession join(String handle,String email) throws Exception {
         when(mail.customerEnabled()).thenReturn(true);
-        String email = CustomerApiTests.uniqueEmail();
         String address = "{\"email\":\"" + email + "\"";
         String credentials = address + ",\"password\":\"green bicycle sunrise\"}";
         call("register", address + ",\"firstName\":\"Sam\",\"lastName\":\"Lee\",\"acceptTerms\":true,"
@@ -158,10 +160,19 @@ class CommunityTests extends OrderTestSupport {
                 .content("""
                 {"email":"social@partner.test","password":"test only passphrase for onboarding"}"""))
                 .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
+        var fan=join("storefan");
+        String slug="~"+jdbc.queryForObject("select id from company where display_name='Community Shop'",Long.class);
+        String follow=json.writeValueAsString(java.util.Map.of("slug",slug,"follow",true));
+        send(fan,"stores",follow,200);
+        send(fan,"stores",follow,200);
+        mvc.perform(get(ROOT+"stores").secure(true).session(fan)).andExpect(jsonPath("$[0].following").value(true));
         send(session,"profile?business=true","""
             {"handle":"company","label":"Other Store","city":"","bio":"","interests":"","career":"","headline":""}""",200);
         mvc.perform(get(ROOT+"people?handle=company")).andExpect(jsonPath("$[0].label").value("Community Shop"))
                 .andExpect(jsonPath("$[0].slug").isNotEmpty()).andExpect(jsonPath("$[0].email").doesNotExist());
+        mvc.perform(get(ROOT+"stores").secure(true).session(fan)).andExpect(jsonPath("$[0].handle").value("company"));
+        send(fan,"stores",follow.replace("true","false"),200);
+        mvc.perform(get(ROOT+"stores").secure(true).session(fan)).andExpect(jsonPath("$").isEmpty());
         String body="""
             {"body":"News","kind":"announcement","audience":"public"}""";
         send(session,"posts",body,403);
@@ -171,5 +182,28 @@ class CommunityTests extends OrderTestSupport {
         jdbc.update("update company set sells_online=false,sells_in_store=true where display_name='Community Shop'");
         send(session,"posts?business=true",body,403);
         mvc.perform(get(ROOT+"posts?author=company")).andExpect(jsonPath("$.posts").isEmpty());
+    }
+    @Test
+    void invitationRequiresMatchingVerifiedAccountAndConsent() throws Exception {
+        var sender=join("sender");
+        var other=join("otherperson");
+        String email=CustomerApiTests.uniqueEmail();
+        String address=json.writeValueAsString(java.util.Map.of("email",email));
+        send(sender,"invitations",address,200);
+        send(sender,"invitations",address,200);
+        verify(mail,times(1)).communityInvitation(email,"sender");
+        String accept="""
+            {"sender":"sender","accept":true}""";
+        send(other,"invitations/respond",accept,404);
+        var recipient=join("recipient",email);
+        mvc.perform(get(ROOT+"invitations").secure(true).session(recipient)).andExpect(jsonPath("$[0]").value("sender"));
+        mvc.perform(post(ROOT+"people/search").secure(true).session(sender).contentType("application/json")
+                .content(address.replace(email,email.toUpperCase(java.util.Locale.ROOT))))
+                .andExpect(jsonPath("$[0].handle").value("recipient")).andExpect(jsonPath("$[0].email").doesNotExist());
+        mvc.perform(get(ROOT+"people?list=connect").session(sender).secure(true)).andExpect(jsonPath("$").isEmpty());
+        send(recipient,"invitations/respond",accept,200);
+        send(recipient,"invitations/respond",accept,404);
+        mvc.perform(get(ROOT+"people?list=connect").session(sender).secure(true)).andExpect(jsonPath("$[0].handle").value("recipient"));
+        mvc.perform(get(ROOT+"people?list=connect").session(recipient).secure(true)).andExpect(jsonPath("$[0].handle").value("sender"));
     }
 }

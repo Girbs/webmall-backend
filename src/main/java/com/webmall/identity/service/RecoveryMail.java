@@ -94,6 +94,15 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                 + "\n\nIf you did not request this, ignore this email.\nWebmall Marketplace");
     }
 
+    public void communityInvitation(String email, String sender) {
+        if (!customerEnabled()) throw new IllegalStateException("Community mail unavailable");
+        send(email, "Invitation to connect on WebMall",
+                "@" + sender + " invited you to connect on WebMall Community.\n\n"
+                + "Open your invitation within seven days:\n" + marketplace + "/community?view=requests"
+                + "\n\nSign in or create an account using this email address. Verify your email and choose a Community profile if prompted. "
+                + "Select Accept to connect. If you don't know this person, you can ignore the invitation.");
+    }
+
     public void communityNotice(String email) {
         if (customerEnabled()) send(email, "New activity in WebMall Community",
                 "Sign in to review your notifications at " + marketplace + "/community?view=notifications"

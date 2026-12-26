@@ -45,6 +45,8 @@ public class CommunityData extends CommunityApi {
         db.sql("delete from social_chat where actor=?").param(actor).update();
         db.sql("delete from social_message where actor=? or recipient=?").params(actor,actor).update();
         db.sql("delete from social_notice where actor=? or recipient=?").params(actor,actor).update();
+        db.sql("delete from social_invite where sender=?").param(actor).update();
+        db.sql("delete from social_store_follow where actor=?").param(actor).update();
         db.sql("delete from social_edge where actor=? or target=?").params(actor,actor).update();
         db.sql("delete from social_member where actor=?").param(actor).update();
         // Existing members retain access to their discussions. The closed group cannot admit new members.
@@ -57,6 +59,7 @@ public class CommunityData extends CommunityApi {
 
     @Scheduled(fixedDelay=60000)
     public void expireStories() {
+        db.sql("delete from social_invite where expires_at<=current_timestamp").update();
         var expired=db.sql("select id from social_post where expires<=current_timestamp order by expires limit 200 for update")
                 .query(Long.class).list();
         if(expired.isEmpty()) return;

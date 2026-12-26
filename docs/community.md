@@ -35,3 +35,12 @@ This is an incremental implementation. Keep general release gated on the followi
 - Move the in-process write throttle and stream fanout to shared infrastructure for multi-instance deployments. Add durable mail delivery, search indexing, bounded exports, cursor pagination, load tests and independent security testing. People, groups, notifications and conversations currently return bounded lists.
 - Events support announcements, location, date and responses. Job and service posts are informational. Booking, ticketing, invitations, rich external previews, recommendations based on interests, typing, presence, message requests and archived stories remain open.
 - Test the live reverse proxy, multi-browser delivery, real provider delivery, backup restoration and accessible interactions on physical devices before rollout.
+
+## Invitations, discovery and company follows
+
+Deploy V35__community_invitations.sql with the backend before the frontend. Use the same marketplace origin and mail settings as customer verification. No new API keys are required.
+
+- Personal profiles can POST an email to /community/invitations. The invitation lasts seven days with a maximum of ten distinct invitations per sender per rolling day and one delivery attempt per recipient and sender per day after successful submission. The existing mail provider handles delivery. Delivery failures roll back the invitation.
+- The link opens /community?view=requests. It carries no credential or email address. The recipient registers or signs in with the invited address, creates a personal Community profile if needed and accepts or declines. The server compares the signed-in account's normalized email digest with the invitation on each read and response. The recipient hash is pseudonymous and must still be treated as personal data.
+- Name search uses visible profile display names. Exact email search uses POST /community/people/search for authenticated profiles. The result excludes email addresses. A visible match allows the searcher to associate a known email with a profile. Private profiles retain their connection-only visibility.
+- GET and POST /community/stores list and change company follows. An eligible storefront can receive followers before an owner creates a Community profile. At profile creation those follows transfer into the existing social graph.
