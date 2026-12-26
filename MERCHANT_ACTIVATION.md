@@ -158,3 +158,29 @@ GET /webmall/api/v1/platform/directory requires the owner session. POST /webmall
 Build the adjacent webmall-marchant portal with `npm run build`. From webmall-main-backend, use Java 17 and run `./mvnw package` followed by `./local-platform.sh`. The script serves the build at https://localhost:18904/platform with a self-signed localhost certificate. It uses a separate file-backed H2 demo database and binds to loopback. First startup needs internet access for password screening.
 
 Sign in with `platform@demo.webmall.test` and the password in `secrets/local-platform/password`. The generated password is stored in plaintext for local use only. Keep the secrets directory private. Restart with `./local-platform.sh` to reuse the same account. Rebuild the jar after backend changes.
+
+## Merchant password recovery
+
+Deploy V29 through Flyway and publish both the backend and portal. Use a dedicated staging database for testing. Configure these backend environment variables in Railway, never in the React build.
+
+- WEBMALL_PORTAL_ORIGIN — public HTTPS portal origin without a path, for example https://merchant.example.org
+- WEBMALL_RECOVERY_FROM — verified sender email address for the selected environment
+- WEBMALL_MAIL_PROVIDER — set explicitly to ses in production or resend for quick tests. The dev profile defaults to resend. Other profiles default to ses. Do not enable dev on Railway to select Resend because dev also enables mock authentication.
+
+### Production (Amazon SES)
+
+Set AWS_REGION to the region where you verified the sender. Request SES production access there before sending to unverified recipients. Use the AWS SDK default credential chain with a dedicated sending identity restricted to ses:SendEmail for this verified identity and sender. If using environment credentials, store AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY as Railway backend secrets, plus AWS_SESSION_TOKEN for temporary credentials. Rotate credentials and allow outbound HTTPS to the regional SES endpoint. Do not install the development Resend key here.
+
+### Quick tests (Resend)
+
+Set WEBMALL_RESEND_API_KEY to a restricted sending key for your verified test domain. Allow outbound HTTPS to api.resend.com. Use a separate test portal and database. No AWS credentials are needed.
+
+### Delivery and recovery controls
+
+Allow outbound HTTPS to the existing password screening service. Disable link tracking and message rewriting. Limit mail-provider access and retention since the recipient's message contains the link. Keep request bodies and outbound mail out of logs. Apply per-source edge rate limits to both recovery routes. Only trust forwarding headers from the proxy.
+
+The login page links to /forgot-password. POST /webmall/api/v1/access/forgot-password accepts JSON with email and returns 202 for both known and unknown addresses. Missing origin, sender, SES region or selected Resend key returns 503. AWS credential and provider failures may occur after acceptance. There is no automatic provider fallback. Only an activated single-membership merchant owner is eligible. The configured platform owner is excluded. Use the exact registered address including any plus alias. The local queue is bounded and in memory. A restart can lose a queued request. Check the provider delivery log for acceptance and retry after one minute if needed.
+
+The /reset-password link carries a random token in the fragment and the portal removes it from browser history immediately. A refresh requires reopening the email. Only POST /webmall/api/v1/access/reset-password with token and password consumes it. A new link replaces the old one after a one-minute cooldown. Tokens expire in 30 minutes. Five requests per email per five-minute window per instance are allowed. Password changes revoke old sessions using the existing user revision. A notification failure does not undo the change.
+
+Before rollout use a controlled staging inbox to check delivery, that the full fragment survives mail clients, and that both the old password and a second submission fail. No Salesforce configuration or activation token is involved.

@@ -48,7 +48,7 @@ public class MerchantSessions implements CompanyContextResolver {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    private Optional<CompanyContext> context(CompanyUser member) {
+    public Optional<CompanyContext> context(CompanyUser member) {
         if (!member.isOwner() || member.getActivationHash() != null ||
                 member.getUser().getIdentityProviderId() != null || member.getUser().getPasswordHash() == null)
             return Optional.empty();

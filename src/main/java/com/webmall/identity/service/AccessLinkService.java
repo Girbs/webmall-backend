@@ -150,7 +150,7 @@ public class AccessLinkService implements OwnerAccessProvider {
         memberships.flush();
     }
 
-    private static String hash(String token) {
+    static String hash(String token) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(token.getBytes(StandardCharsets.US_ASCII)));
