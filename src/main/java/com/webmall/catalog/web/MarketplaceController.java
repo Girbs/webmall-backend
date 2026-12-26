@@ -44,12 +44,13 @@ public class MarketplaceController {
             """ + SELLER_KEY + " as slug " + CATALOG;
 
     public record Seller(String slug, String merchant, String logoUrl, String tagline, String description,
-                         String website, String country, String cities, String businessCategory) {}
+                         String website, String country, String cities, String businessCategory, String brandColor) {}
     public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}
 
     private static final String RETAIL = "status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>''";
     private static final String SELLERS = "select " + SELLER_KEY + """
              as slug,c.display_name as merchant,c.country,c.business_category,
+             case when c.storefront_published then c.brand_color end as brand_color,
              case when c.storefront_published then c.logo_url end as logo_url,
              case when c.storefront_published then c.tagline end as tagline,
              case when c.storefront_published then c.description end as description,
