@@ -150,3 +150,9 @@ Deploy the updated merchant portal and backend together. Open /platform on the p
 3. Use a single backend instance or session affinity. Session state and the login rate limit are local to the process. Enforce HTTPS at the trusted edge, overwrite forwarding headers, restrict direct backend access and apply edge login rate limits. Sessions expire after 15 minutes idle or 8 hours total. Sign out when finished.
 
 GET /webmall/api/v1/platform/directory requires the owner session. POST /webmall/api/v1/platform/login accepts JSON with email and password. POST /webmall/api/v1/platform/logout accepts an empty JSON object. Both return 204 on success. Keep credentials and cookies out of logs.
+
+### Local platform demo
+
+Build the adjacent webmall-marchant portal with `npm run build`. From webmall-main-backend, use Java 17 and run `./mvnw package` followed by `./local-platform.sh`. The script serves the build at https://localhost:18904/platform with a self-signed localhost certificate. It uses a separate file-backed H2 demo database and binds to loopback. First startup needs internet access for password screening.
+
+Sign in with `platform@demo.webmall.test` and the password in `secrets/local-platform/password`. The generated password is stored in plaintext for local use only. Keep the secrets directory private. Restart with `./local-platform.sh` to reuse the same account. Rebuild the jar after backend changes.
