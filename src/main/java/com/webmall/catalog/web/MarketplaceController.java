@@ -20,9 +20,9 @@ public class MarketplaceController {
                           BigDecimal price, String currency, String merchant, String slug, String category,
                           BigDecimal available) {}
     public record Page(List<Listing> items, boolean more) {}
-    public record Facet(String merchant, String slug, String category, String currency, String parentCategory) {}
+    public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city) {}
 
-    private static final String CATALOG = """
+    private static final String CATALOG_FROM = """
             from product p
             join company c on c.id=p.company_id
             left join product_category k on k.id=p.category_id and k.status='ACTIVE'
@@ -39,9 +39,12 @@ public class MarketplaceController {
                                 and sc.branch_id=b.id and sc.status='OPEN')
                 group by l.product_id,l.company_id
             ) stock on stock.product_id=p.id and stock.company_id=c.id
+            """;
+    private static final String ELIGIBLE = """
             where c.status='ACTIVE' and c.sells_online and c.storefront_published and c.storefront_slug is not null
               and p.status='ACTIVE' and p.online and p.sale_price>0 and stock.available>0
             """;
+    private static final String CATALOG = CATALOG_FROM + ELIGIBLE;
     private static final String PRODUCTS = """
             select p.id,p.name,p.image_url,p.description,p.unit,p.sale_price as price,c.currency,
                    c.display_name as merchant,c.storefront_slug as slug,k.name as category,stock.available
@@ -68,8 +71,12 @@ public class MarketplaceController {
 
     @GetMapping("/filters")
     public List<Facet> filters() {
-        return db.sql("select distinct c.display_name as merchant,c.storefront_slug as slug,k.name as category,c.currency,parent.name as parent_category "
-                + CATALOG + " order by merchant,category").query(Facet.class).list();
+        return db.sql("select distinct c.display_name as merchant,c.storefront_slug as slug,k.name as category,c.currency,parent.name as parent_category,store.city "
+                + CATALOG_FROM + """
+                    left join (select distinct company_id, trim(city) as city from branch
+                               where status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>'') store
+                    on store.company_id=c.id
+                    """ + ELIGIBLE + " order by merchant,category").query(Facet.class).list();
     }
 
     @GetMapping("/items")
