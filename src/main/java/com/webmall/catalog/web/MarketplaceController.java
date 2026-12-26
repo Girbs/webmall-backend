@@ -67,12 +67,21 @@ public class MarketplaceController {
                              @RequestParam(defaultValue="") @Size(max=30) String category,
                              @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
                              @RequestParam(defaultValue="24") @Min(1) @Max(60) int size) {
-        String filters = " and position(lower(:q) in lower(c.display_name)) > 0"
+        String filters = """
+                 and (:q='' or position(lower(:q) in lower(c.display_name)) > 0
+                   or position(lower(:q) in lower(c.business_category)) > 0
+                   or (c.storefront_published and (
+                       position(lower(:q) in lower(c.storefront_slug)) > 0
+                       or position(lower(:q) in lower(c.tagline)) > 0
+                       or position(lower(:q) in lower(c.slogan)) > 0
+                       or position(lower(:q) in lower(c.description)) > 0))
+                   or exists (select 1 from branch where company_id=c.id and
+                """ + RETAIL + " and position(lower(:q) in lower(city)) > 0))"
                 + " and (:category='' or c.business_category=:category)"
                 + " and (:city='' or exists (select 1 from branch where company_id=c.id and "
                 + RETAIL + " and trim(city)=:city))";
         var params = java.util.Map.of("q", q.trim(), "city", city, "category", category);
-        var rows = db.sql(SELLERS + filters + " order by c.display_name,c.id limit :limit offset :offset")
+        var rows = db.sql(SELLERS + filters + " order by case when lower(c.display_name)=lower(:q) then 0 when position(lower(:q) in lower(c.display_name)) > 0 then 1 else 2 end,c.display_name,c.id limit :limit offset :offset")
                 .params(params).param("limit",size).param("offset",page*size).query(Seller.class).list();
         long total = db.sql("select count(*) from company c where " + ONLINE_SELLER + filters)
                 .params(params).query(Long.class).single();

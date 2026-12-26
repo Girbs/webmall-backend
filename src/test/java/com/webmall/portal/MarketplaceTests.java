@@ -55,6 +55,8 @@ class MarketplaceTests extends OrderTestSupport {
         String key = "~" + company;
         String seller = SHOP + "/sellers/" + key;
         try {
+            mvc.perform(get(SHOP+"/sellers").param("q","Private draft"))
+                    .andExpect(jsonPath("$.total").value(0));
             String sku = "LIVE" + System.nanoTime();
             String body = """
                     {"sku":"%s","name":"%s","unit":"UNIT","salePrice":10,"online":true,"inStore":true}
@@ -288,6 +290,10 @@ class MarketplaceTests extends OrderTestSupport {
                 .andExpect(jsonPath("$.cities").isArray()).andExpect(jsonPath("$.total").value(1));
         mvc.perform(get(SHOP + "/sellers").param("q","Example Shop").param("category","EVENTS"))
                 .andExpect(jsonPath("$.total").value(0)).andExpect(jsonPath("$.items").isEmpty());
+        jdbc.update("update company set storefront_published=true,storefront_slug='example-tea',slogan='Tea by the lake' where id=?",companyId(other));
+        mvc.perform(get(SHOP+"/sellers").param("q","by the LAKE"))
+                .andExpect(jsonPath("$.items[0].merchant").value("Example Shop"));
+        jdbc.update("update company set storefront_published=false,storefront_slug=null,slogan=null where id=?",companyId(other));
         String url = SHOP + "/products?q=kettle";
         mvc.perform(get(url)).andExpect(jsonPath("$.items.length()").value(2));
         mvc.perform(get(url+"&merchant=~"+companyId(other))).andExpect(jsonPath("$.items.length()").value(1))
