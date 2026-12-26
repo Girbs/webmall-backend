@@ -44,6 +44,11 @@ public class CatalogController {
         return products.get(id);
     }
 
+    @GetMapping("/products/{id}/listing-blockers")
+    public List<String> listingBlockers(@PathVariable Long id) {
+        return products.listingBlockers(id);
+    }
+
     @PostMapping("/products")
     @ResponseStatus(HttpStatus.CREATED)
     public ProductView createProduct(@Valid @RequestBody ProductRequest request) {

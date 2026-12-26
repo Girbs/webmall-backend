@@ -61,6 +61,9 @@ class MarketplaceTests extends OrderTestSupport {
             var created = mvc.perform(as(post(BASE+"/me/products"),OWNER,body)).andExpect(status().isCreated()).andReturn();
             long id = json.readTree(created.getResponse().getContentAsString()).get("id").asLong();
             String product = SHOP+"/products/"+id;
+            String check = "/me/products/"+id+"/listing-blockers";
+            assertThat(fetch(check,OWNER).toString()).contains("No posted reception");
+            mvc.perform(get(BASE+check).header("X-Mock-User",SOLO)).andExpect(status().isNotFound());
             String search = SHOP+"/products?merchant="+key+"&q="+sku;
             long receipt = draft(OWNER,branch,id,"5","2").get("id").asLong();
             mvc.perform(get(product)).andExpect(status().isNotFound());
@@ -70,6 +73,7 @@ class MarketplaceTests extends OrderTestSupport {
                     .andExpect(jsonPath("$.items[*].slug",org.hamcrest.Matchers.hasItem(key)));
             mvc.perform(as(post(BASE+"/me/receptions/"+receipt+"/post"),OWNER,"")).andExpect(status().isOk());
             mvc.perform(get(product)).andExpect(jsonPath("$.available").value(5)).andExpect(jsonPath("$.slug").value(key));
+            assertThat(fetch(check,OWNER).size()).isZero();
             stockIn(OWNER,branch,id,"2","1");
             mvc.perform(get(search)).andExpect(jsonPath("$.items.length()").value(1))
                     .andExpect(jsonPath("$.items[0].available").value(7));
@@ -82,11 +86,49 @@ class MarketplaceTests extends OrderTestSupport {
             order(buyer,orderBody(company,addressOf(buyer),null,id,"7"),201);
             mvc.perform(get(product)).andExpect(status().isNotFound());
             mvc.perform(get(seller)).andExpect(status().isOk());
+            assertThat(fetch(check,OWNER).toString()).contains("reserved or depleted");
             stockIn(OWNER,branch,id,"1","1");
             mvc.perform(get(product)).andExpect(jsonPath("$.available").value(1));
         } finally {
             jdbc.update("update company set storefront_published=true,storefront_slug=concat('shop-',id),tagline=null where id=?",company);
         }
+    }
+
+    @Test
+    void privateListingCheckExplainsBlockedStockAndProductSettings() throws Exception {
+        long branch = newBranch(OWNER);
+        long product = pricedProduct(OWNER, "UNIT", "5");
+        stockIn(OWNER, branch, product, "4", "2");
+        String check = "/me/products/" + product + "/listing-blockers";
+        String listing = SHOP + "/products/" + product;
+        long count = startCount(OWNER, branch).get("id").asLong();
+        try {
+            assertThat(fetch(check, OWNER).toString()).contains("open stock count");
+            mvc.perform(get(listing)).andExpect(status().isNotFound());
+        } finally {
+            mvc.perform(as(post(BASE + "/me/stock-counts/" + count + "/cancel"), OWNER, ""));
+        }
+        mvc.perform(get(listing)).andExpect(jsonPath("$.available").value(4));
+        jdbc.update("update product set online=false, sale_price=0 where id=?", product);
+        assertThat(fetch(check, OWNER).toString()).contains("Sales Channels", "positive sale price");
+        mvc.perform(get(listing)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void relevanceRanksExactBeforePrefixAndDescriptionWithStablePagination() throws Exception {
+        long branch = defaultBranchId(OWNER);
+        String q = "RankProbe_" + System.nanoTime();
+        for (String name : new String[]{q, q+" steel", "Travel pot", q.replace('_','X')}) {
+            long id = pricedProduct(OWNER,"UNIT","11");
+            jdbc.update("update product set name=?, description=? where id=?",name,
+                    name.equals("Travel pot") ? "Alternative to " + q : "",id);
+            stockIn(OWNER,branch,id,"2","1");
+        }
+        String url = SHOP+"/products?sort=relevance&size=2&q="+q;
+        mvc.perform(get(url)).andExpect(jsonPath("$.items[0].name").value(q))
+                .andExpect(jsonPath("$.items[1].name").value(q+" steel")).andExpect(jsonPath("$.more").value(true));
+        mvc.perform(get(url+"&page=1")).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].name").value("Travel pot"));
     }
 
     private MockHttpSession call(String action, String payload, int code) throws Exception {

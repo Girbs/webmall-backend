@@ -1,6 +1,7 @@
 package com.webmall.catalog.web;
 
 import com.webmall.shared.exception.NotFoundException;
+import com.webmall.catalog.repository.MarketplaceStock;
 import jakarta.validation.constraints.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.*;
@@ -31,16 +32,7 @@ public class MarketplaceController {
             left join product_category k on k.id=p.category_id and k.status='ACTIVE'
             left join product_category parent on parent.id=k.parent_id and parent.status='ACTIVE'
             join (
-                select l.product_id, l.company_id, sum(l.quantity_received-coalesce(m.spent,0)) as available
-                from reception_line l
-                join reception r on r.id=l.reception_id and r.company_id=l.company_id and r.branch_id=l.branch_id
-                join branch b on b.id=l.branch_id and b.company_id=l.company_id
-                left join (select company_id,stock_id,sum(quantity) spent from lot_outflow
-                           group by company_id,stock_id) m on m.stock_id=l.id and m.company_id=l.company_id
-                where r.status='POSTED' and b.status='ACTIVE'
-                and not exists (select 1 from stock_count sc where sc.company_id=l.company_id
-                                and sc.branch_id=b.id and sc.status='OPEN')
-                group by l.product_id,l.company_id
+            """ + MarketplaceStock.BY_PRODUCT + MarketplaceStock.GROUP + """
             ) stock on stock.product_id=p.id and stock.company_id=c.id
             """;
     private static final String ELIGIBLE = " where " + ONLINE_SELLER
@@ -136,24 +128,34 @@ public class MarketplaceController {
                          @RequestParam(defaultValue="new") String sort,
                          @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
                          @RequestParam(defaultValue="24") @Min(1) @Max(60) int size) {
+        String search = q.trim();
         String order = switch (sort) {
+            case "relevance" -> """
+                    case when lower(p.name)=lower(:q) then 0
+                         when lower(p.name) like lower(:prefix) escape '!' then 1
+                         when lower(p.name) like lower(:term) escape '!' then 2
+                         when lower(c.display_name)=lower(:q) then 3 else 4 end,
+                    """;
             case "low" -> "c.currency,p.sale_price,";
             case "high" -> "c.currency,p.sale_price desc,";
             case "name" -> "p.name,";
             default -> "";
         };
         String sql = PRODUCTS + """
-                 and (:q='' or lower(p.name) like lower(:term) escape '!' or lower(c.display_name) like lower(:term) escape '!')
+                 and (:q='' or lower(p.name) like lower(:term) escape '!' or lower(c.display_name) like lower(:term) escape '!'
+                      or lower(k.name) like lower(:term) escape '!' or lower(parent.name) like lower(:term) escape '!'
+                      or lower(p.description) like lower(:term) escape '!')
                  and (:category='' or k.name=:category or parent.name=:category)
                  and (:currency='' or c.currency=:currency)
                 """ + (merchant.isBlank() ? "" : " and " + SELLER_KEY + "=:merchant")
                 + (min == null ? "" : " and p.sale_price>=:min")
                 + (max == null ? "" : " and p.sale_price<=:max")
                 + " order by " + order + "p.id desc limit :limit offset :offset";
-        var query = db.sql(sql).param("q", q).param("term", "%" + q.trim().replace("!", "!!")
-                        .replace("%", "!%").replace("_", "!_") + "%")
+        String prefix = search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        var query = db.sql(sql).param("q", search).param("term", "%" + prefix)
                 .param("category", category).param("currency", currency)
                 .param("limit", size+1).param("offset", page*size);
+        if ("relevance".equals(sort)) query.param("prefix", prefix);
         if (!merchant.isBlank()) query.param("merchant", merchant);
         if (min != null) query.param("min", min);
         if (max != null) query.param("max", max);
