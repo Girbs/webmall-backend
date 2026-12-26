@@ -30,6 +30,10 @@ class PlatformDirectoryTests extends PortalApiTestSupport {
         mvc.perform(post(ROOT + "/login").contentType("application/json").content(BODY)).andExpect(status().isUnauthorized());
         mvc.perform(post(ROOT + "/login").secure(true).contentType("application/json").content(BODY.replace(OWNER, SOLO)))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(post(ROOT + "/login").secure(true).contentType("application/json")
+                        .content(BODY.replace("test directory login passphrase", "wrong password")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("configuration verified"))));
         var session = login();
         var result = mvc.perform(get(ROOT + "/directory").secure(true).session(session)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control","no-store")).andReturn().getResponse().getContentAsString();

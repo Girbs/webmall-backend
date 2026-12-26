@@ -28,6 +28,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/webmall/api/v1/platform")
 public class PlatformController {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PlatformController.class);
     private static final String PRINCIPAL = PlatformController.class.getName();
     private final UserRepository users;
     private final EntityManager em;
@@ -45,8 +46,7 @@ public class PlatformController {
         try {
             configuredId = Long.parseLong(ownerId.trim());
         } catch (NumberFormatException invalid) {
-            org.slf4j.LoggerFactory.getLogger(PlatformController.class)
-                    .error("Platform sign-in disabled. WEBMALL_PLATFORM_OWNER_ID must be a positive numeric user ID.");
+            LOG.error("Platform sign-in disabled. WEBMALL_PLATFORM_OWNER_ID must be a positive numeric user ID.");
             configuredId = 0;
         }
         this.ownerId = configuredId;
@@ -67,15 +67,26 @@ public class PlatformController {
     @ModelAttribute
     void secure(HttpServletRequest request, HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
-        if (!request.isSecure()) throw new UnauthenticatedException();
+        if (!request.isSecure()) throw refused("HTTPS not detected. Check trusted proxy forwarding.");
+    }
+
+    private UnauthenticatedException refused(String reason) {
+        // Fixed operator diagnostics only. Never include submitted values or session data.
+        LOG.warn("Platform access refused: {}", reason);
+        return new UnauthenticatedException();
     }
 
     private User owner() {
-        if (ownerId <= 0 || ownerEmail.isBlank()) throw new UnauthenticatedException();
-        return users.findById(ownerId)
-                .filter(u -> u.getEmail().equalsIgnoreCase(ownerEmail) && u.getStatus() == RecordStatus.ACTIVE
-                        && u.getPasswordHash() != null && u.getIdentityProviderId() == null)
-                .orElseThrow(UnauthenticatedException::new);
+        if (ownerId <= 0) throw refused("Missing or invalid WEBMALL_PLATFORM_OWNER_ID.");
+        if (ownerEmail.isBlank()) throw refused("Missing WEBMALL_PLATFORM_OWNER_EMAIL.");
+        User user = users.findById(ownerId)
+                .orElseThrow(() -> refused("Configured owner ID absent from connected database."));
+        if (!ownerEmail.equalsIgnoreCase(user.getEmail()))
+            throw refused("Configured owner email does not match configured user ID.");
+        if (user.getStatus() != RecordStatus.ACTIVE || user.getPasswordHash() == null
+                || user.getIdentityProviderId() != null)
+            throw refused("Configured user is ineligible for local password login.");
+        return user;
     }
 
     // One configured principal per deployment. Limit expensive password checks per instance.
@@ -97,7 +108,7 @@ public class PlatformController {
         throttle();
         User user = owner();
         if (!encoder.matches(login.password(), user.getPasswordHash()) || !ownerEmail.equalsIgnoreCase(login.email()))
-            throw new UnauthenticatedException();
+            throw refused("Owner configuration verified. Submitted credentials did not match.");
         HttpSession previous = request.getSession(false);
         if (previous != null) previous.invalidate();
         HttpSession session = request.getSession(true);
