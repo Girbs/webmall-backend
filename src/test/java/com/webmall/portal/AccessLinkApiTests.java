@@ -18,6 +18,24 @@ class AccessLinkApiTests extends PortalApiTestSupport {
     @Autowired JdbcTemplate db;
     private static final String PASSWORD = "a long test passphrase ".repeat(4);
 
+    @Test void portalRequiresActivatedOwnerAndFreshSession() throws Exception {
+        var issued = issue(request("portalowner"));
+        String body = json.writeValueAsString(java.util.Map.of("email", "portalowner@partner.test", "password", PASSWORD));
+        var login = post(BASE + "/login").secure(true).contentType("application/json").content(body);
+        mvc.perform(login).andExpect(status().isUnauthorized());
+        mvc.perform(activation(issued.get("activationToken").asText(), PASSWORD)).andExpect(status().isNoContent());
+        var session = (org.springframework.mock.web.MockHttpSession) mvc.perform(login)
+                .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
+        var response = mvc.perform(get(BASE + "/me/session").secure(true).session(session))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(json.readTree(response.getContentAsString()).get("companyId")).isEqualTo(issued.get("companyId"));
+        mvc.perform(get(BASE + "/me/session").secure(true).session(session).header("Sec-Fetch-Site", "cross-site"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(BASE + "/logout").secure(true).session(session).contentType("application/json").content("{}"))
+                .andExpect(status().isNoContent());
+        assertThat(session.isInvalid()).isTrue();
+    }
+
     private String request(String name) {
         return """
             {"legalName":"%1$s Ltd","displayName":"%1$s","merchantType":"ENTERPRISE","businessCategory":"RETAIL",

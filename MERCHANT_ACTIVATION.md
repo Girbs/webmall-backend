@@ -49,7 +49,9 @@ The company, default headquarters, owner identity, company-wide Standard Company
 
 ### Portal
 
-Salesforce constructs `<public origin>/access/<encoded token>`. GET only renders the SPA. The portal sends `{"activationToken":"<token>"}` to `/access/resolve` and receives only companyName, merchantName and email. It submits `{"activationToken":"<token>","password":"<password>"}` to `/access/activate` after confirmation. The email is the read-only username. Passwords require 15 Unicode code points and support up to 1024 UTF-16 units. A successful 204 atomically stores the encoded password and clears the SHA-256 invitation digest and expiry. No session is issued. Future authentication must enforce active identity, active company and membership, completed activation and password verification.
+Salesforce constructs `<public origin>/access/<encoded token>`. GET only renders the SPA. The portal sends `{"activationToken":"<token>"}` to `/access/resolve` and receives only companyName, merchantName and email. It submits `{"activationToken":"<token>","password":"<password>"}` to `/access/activate` after confirmation. The email is the read-only username. Passwords require 15 Unicode code points and support up to 1024 UTF-16 units. A successful 204 atomically stores the encoded password and clears the SHA-256 invitation digest and expiry. No session is issued. The confirmation links to the merchant portal at /.
+
+For a single activated company owner, POST /webmall/api/v1/merchants/login with JSON email and password over same-origin HTTPS. Use the full registered email including any test alias. A 204 establishes a server session. GET /webmall/api/v1/merchants/me/session resolves the company and permissions from current records. Multiple owner memberships require a future company selector and are refused. POST /webmall/api/v1/merchants/logout with an empty JSON object ends the session. Signing in replaces any existing platform or merchant session in this browser. Use one instance or sticky sessions and edge rate limits as described below.
 
 ## Recovery
 
