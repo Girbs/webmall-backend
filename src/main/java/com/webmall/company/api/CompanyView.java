@@ -13,7 +13,7 @@ public record CompanyView(Long id, String legalName, String displayName, Merchan
                            String email, String phone, String website, String country, String currency,
                            String timezone, boolean pricesIncludeTax, BigDecimal defaultTaxRate,
                            boolean sellsOnline, boolean sellsInStore, boolean offersServices,
-                           String storefrontSlug, boolean storefrontPublished, String tagline,
+                           String storefrontSlug, boolean storefrontPublished, String tagline, String slogan,
                            String description, String logoUrl, String brandColor, CompanyStatus status,
                            Instant createdAt, Instant updatedAt, Long version) {
 }

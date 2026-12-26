@@ -43,7 +43,7 @@ public class MarketplaceController {
                    c.display_name as merchant,k.name as category,stock.available,
             """ + SELLER_KEY + " as slug " + CATALOG;
 
-    public record Seller(String slug, String merchant, String logoUrl, String tagline, String description,
+    public record Seller(String slug, String merchant, String logoUrl, String tagline, String slogan, String description,
                          String website, String country, String cities, String businessCategory, String brandColor) {}
     public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}
 
@@ -53,6 +53,7 @@ public class MarketplaceController {
              case when c.storefront_published then c.brand_color end as brand_color,
              case when c.storefront_published then c.logo_url end as logo_url,
              case when c.storefront_published then c.tagline end as tagline,
+             case when c.storefront_published then c.slogan end as slogan,
              case when c.storefront_published then c.description end as description,
              case when c.storefront_published then c.website end as website,
              (select string_agg(distinct trim(city), ', ' order by trim(city)) from branch

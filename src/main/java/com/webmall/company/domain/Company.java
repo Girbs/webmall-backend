@@ -74,6 +74,8 @@ public class Company extends AuditableEntity {
     private boolean storefrontPublished;
     @Column(length = 200)
     private String tagline;
+    @Column(length = 200)
+    private String slogan;
     @Column(length = 2000)
     private String description;
     @Column(length = 500)

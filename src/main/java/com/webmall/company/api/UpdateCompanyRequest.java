@@ -33,6 +33,7 @@ public record UpdateCompanyRequest(
         @Size(max = 80) String storefrontSlug,
         boolean storefrontPublished,
         @Size(max = 200) String tagline,
+        @Size(max = 200) String slogan,
         @Size(max = 2000) String description,
         @Size(max = 500) String logoUrl,
         @Pattern(regexp = "#[0-9a-fA-F]{6}", message = "must look like #f97717") String brandColor,

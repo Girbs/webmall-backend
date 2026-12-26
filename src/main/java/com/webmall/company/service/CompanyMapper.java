@@ -14,7 +14,7 @@ final class CompanyMapper {
                 m.getBusinessCategory(), m.getRegistrationNumber(), m.getTaxId(), m.getEmail(), m.getPhone(),
                 m.getWebsite(), m.getCountry(), m.getCurrency(), m.getTimezone(), m.isPricesIncludeTax(),
                 m.getDefaultTaxRate(), m.isSellsOnline(), m.isSellsInStore(), m.isOffersServices(),
-                m.getStorefrontSlug(), m.isStorefrontPublished(), m.getTagline(), m.getDescription(),
+                m.getStorefrontSlug(), m.isStorefrontPublished(), m.getTagline(), m.getSlogan(), m.getDescription(),
                 m.getLogoUrl(), m.getBrandColor(), m.getStatus(), m.getCreatedAt(), m.getUpdatedAt(),
                 m.getVersion());
     }
@@ -43,6 +43,7 @@ final class CompanyMapper {
         company.setStorefrontSlug(slug);
         company.setStorefrontPublished(request.storefrontPublished());
         company.setTagline(blankToNull(request.tagline()));
+        if (request.slogan() != null) company.setSlogan(blankToNull(request.slogan()));
         company.setDescription(blankToNull(request.description()));
         company.setLogoUrl(blankToNull(request.logoUrl()));
         company.setBrandColor(blankToNull(request.brandColor()));

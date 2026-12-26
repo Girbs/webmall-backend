@@ -108,11 +108,15 @@ class CompanyApiTests extends PortalApiTestSupport {
                 {"legalName":"Maple Trading Inc.","displayName":"Maple Trading","businessCategory":"RETAIL",
                  "email":"contact@maple.demo.webmall.test","currency":"CAD","timezone":"America/Toronto",
                  "pricesIncludeTax":false,"defaultTaxRate":14.975,"sellsOnline":true,"sellsInStore":true,
-                 "offersServices":false,"storefrontSlug":"maple","storefrontPublished":true,"version":%d}""";
+                 "offersServices":false,"tagline":"Maple","slogan":"  Fresh every day  ","storefrontSlug":"maple","storefrontPublished":true,"version":%d}""";
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong() + 99)))
                 .andExpect(status().isConflict());
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.storefrontSlug").value("maple"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.storefrontSlug").value("maple"))
+                .andExpect(jsonPath("$.tagline").value("Maple"))
+                .andExpect(jsonPath("$.slogan").value("Fresh every day"));
+        mvc.perform(get(BASE + "/me").header("X-Mock-User", OWNER))
+                .andExpect(jsonPath("$.slogan").value("Fresh every day"));
         assertThat(fetch("/me/setup", OWNER).get("profile").asBoolean()).isTrue();
     }
 }
