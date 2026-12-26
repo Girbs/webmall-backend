@@ -109,6 +109,9 @@ class CompanyApiTests extends PortalApiTestSupport {
                  "email":"contact@maple.demo.webmall.test","currency":"CAD","timezone":"America/Toronto",
                  "pricesIncludeTax":false,"defaultTaxRate":14.975,"sellsOnline":true,"sellsInStore":true,
                  "offersServices":false,"tagline":"Maple","slogan":"  Fresh every day  ","storefrontSlug":"maple","storefrontPublished":true,"version":%d}""";
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(64,32,1),"jpeg",bytes);
+        body = body.replace("{", "{\"bannerImage\":\"" + java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()) + "\",");
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong() + 99)))
                 .andExpect(status().isConflict());
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong())))
@@ -117,6 +120,20 @@ class CompanyApiTests extends PortalApiTestSupport {
                 .andExpect(jsonPath("$.slogan").value("Fresh every day"));
         mvc.perform(get(BASE + "/me").header("X-Mock-User", OWNER))
                 .andExpect(jsonPath("$.slogan").value("Fresh every day"));
+        var saved = fetch("/me",OWNER);
+        String key = saved.get("bannerKey").asText();
+        String url = "/webmall/api/v1/marketplace/sellers/maple/banner/" + key;
+        mvc.perform(get(url)).andExpect(status().isOk());
+        mvc.perform(get(url.substring(0, url.length()-1) + "x")).andExpect(status().isNotFound());
+        assertThat(fetch("/me/banner", OWNER).get("image").asText()).isNotBlank();
+        assertThat(fetch("/me/banner", SOLO).get("image").asText()).isEmpty();
+        var clear = (com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(body.formatted(saved.get("version").asLong()));
+        clear.put("bannerImage","invalid");
+        mvc.perform(as(put(BASE + "/me"),OWNER,clear.toString())).andExpect(status().isConflict());
+        mvc.perform(get(url)).andExpect(status().isOk());
+        clear.put("bannerImage","");
+        mvc.perform(as(put(BASE + "/me"),OWNER,clear.toString())).andExpect(status().isOk());
+        mvc.perform(get(url)).andExpect(status().isNotFound());
         assertThat(fetch("/me/setup", OWNER).get("profile").asBoolean()).isTrue();
     }
 }

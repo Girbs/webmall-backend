@@ -16,6 +16,7 @@ import com.webmall.shared.security.CompanyContext;
 import com.webmall.shared.security.Permission;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -28,13 +29,15 @@ import static com.webmall.company.service.CompanyMapper.toView;
 @Service
 public class CompanyService implements CompanyLookup {
 
+    private final JdbcTemplate db;
     private final CompanyRepository companies;
     private final AccessPolicy accessPolicy;
     private final ApplicationEventPublisher events;
     private final OwnerAccessProvider ownerAccess;
 
     public CompanyService(CompanyRepository companies, AccessPolicy accessPolicy,
-                           ApplicationEventPublisher events, OwnerAccessProvider ownerAccess) {
+                           ApplicationEventPublisher events, OwnerAccessProvider ownerAccess, JdbcTemplate db) {
+        this.db = db;
         this.companies = companies;
         this.accessPolicy = accessPolicy;
         this.events = events;
@@ -122,6 +125,15 @@ public class CompanyService implements CompanyLookup {
             throw new BusinessRuleException("Set a storefront address before publishing the storefront");
         }
         applySettings(company, request, slug);
+        if (request.bannerImage() != null) {
+            db.update("delete from company_banner where company_id=?", company.getId());
+            company.setBannerKey(null);
+            if (!request.bannerImage().isEmpty()) {
+                byte[] image = StorefrontBanner.decode(request.bannerImage());
+                db.update("insert into company_banner(company_id, photo) values (?,?)", company.getId(), image);
+                company.setBannerKey(java.util.UUID.randomUUID().toString());
+            }
+        }
         company.setProfileReviewed(true);
         return toView(companies.saveAndFlush(company));
     }
@@ -130,6 +142,14 @@ public class CompanyService implements CompanyLookup {
     public CompanyRepository.SetupProgress setupProgress() {
         var context = accessPolicy.requireCompanyPermission(Permission.COMPANY_MANAGE);
         return companies.setupProgress(context.companyId());
+    }
+
+    @Transactional(readOnly = true)
+    public String banner() {
+        var ctx = accessPolicy.requirePermission(Permission.COMPANY_VIEW);
+        return db.query("select photo from company_banner where company_id=?", (rs, i) ->
+                java.util.Base64.getEncoder().encodeToString(rs.getBytes(1)), ctx.companyId())
+                .stream().findFirst().orElse("");
     }
 
     private Company load(Long id) {

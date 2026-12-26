@@ -57,6 +57,11 @@ public class CompanyController {
         return service.getCurrent();
     }
 
+    @GetMapping("/me/banner")
+    public java.util.Map<String,String> banner() {
+        return java.util.Map.of("image", service.banner());
+    }
+
     @GetMapping("/me/setup")
     public CompanyRepository.SetupProgress setup() {
         return service.setupProgress();

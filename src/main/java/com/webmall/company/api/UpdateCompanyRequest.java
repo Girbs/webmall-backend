@@ -36,6 +36,7 @@ public record UpdateCompanyRequest(
         @Size(max = 200) String slogan,
         @Size(max = 2000) String description,
         @Size(max = 500) String logoUrl,
+        @Size(max = 700000) String bannerImage,
         @Pattern(regexp = "#[0-9a-fA-F]{6}", message = "must look like #f97717") String brandColor,
         @NotNull Long version) {
 

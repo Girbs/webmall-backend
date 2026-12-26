@@ -44,13 +44,14 @@ public class MarketplaceController {
             """ + SELLER_KEY + " as slug " + CATALOG;
 
     public record Seller(String slug, String merchant, String logoUrl, String tagline, String slogan, String description,
-                         String website, String country, String cities, String businessCategory, String brandColor) {}
+                         String website, String country, String cities, String businessCategory, String brandColor, String bannerKey) {}
     public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}
 
     private static final String RETAIL = "status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>''";
     private static final String SELLERS = "select " + SELLER_KEY + """
              as slug,c.display_name as merchant,c.country,c.business_category,
              case when c.storefront_published then c.brand_color end as brand_color,
+             case when c.storefront_published then c.banner_key end as banner_key,
              case when c.storefront_published then c.logo_url end as logo_url,
              case when c.storefront_published then c.tagline end as tagline,
              case when c.storefront_published then c.slogan end as slogan,
@@ -79,6 +80,17 @@ public class MarketplaceController {
                 + " and company_id in (select c.id from company c where " + ONLINE_SELLER + ") order by 1")
                 .query(String.class).list();
         return new Directory(rows, (long)(page+1)*size < total, total, cities);
+    }
+
+    @GetMapping(value="/sellers/{slug}/banner/{key}", produces="image/jpeg")
+    public org.springframework.http.ResponseEntity<byte[]> banner(@PathVariable @Size(max=80) String slug,
+                                                                 @PathVariable @Size(max=36) String key) {
+        byte[] photo = db.sql("select b.photo from company_banner b join company c on b.company_id=c.id where "
+                + ONLINE_SELLER + " and c.storefront_published and c.banner_key=:key and " + SELLER_KEY + "=:slug")
+                .param("key",key).param("slug",slug).query((rs,i) -> rs.getBytes(1)).optional()
+                .orElseThrow(() -> new NotFoundException("Banner", slug));
+        return org.springframework.http.ResponseEntity.ok().header("Cache-Control","no-cache")
+                .header("X-Content-Type-Options","nosniff").body(photo);
     }
 
     @GetMapping("/sellers/{slug}")
