@@ -83,6 +83,25 @@ class CompanyApiTests extends PortalApiTestSupport {
     }
 
     @Test
+    void setupTracksOnlyThisCompanyAndPostedPurchases() throws Exception {
+        String email = "setup@shop.test";
+        onboard(REGISTRATION.formatted("Setup Ltd", "Setup", "setup", "true", email));
+        var initial = fetch("/me/setup", email);
+        assertThat(initial.get("profile").asBoolean()).isFalse();
+        assertThat(initial.get("catalog").asBoolean()).isFalse();
+        assertThat(initial.get("reception").asBoolean()).isFalse();
+        long product = newProduct(email, "UNIT");
+        long branch = defaultBranchId(email);
+        draft(email, branch, product, "5", "2");
+        var pending = fetch("/me/setup", email);
+        assertThat(pending.get("catalog").asBoolean()).isTrue();
+        assertThat(pending.get("reception").asBoolean()).isFalse();
+        stockIn(email, branch, product, "5", "2");
+        assertThat(fetch("/me/setup", email).get("reception").asBoolean()).isTrue();
+        mvc.perform(get(BASE + "/me/setup").header("X-Mock-User", STAFF)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void staleVersionOnProfileUpdateIsRejected() throws Exception {
         JsonNode company = fetch("/me", OWNER);
         String body = """
@@ -94,5 +113,6 @@ class CompanyApiTests extends PortalApiTestSupport {
                 .andExpect(status().isConflict());
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.storefrontSlug").value("maple"));
+        assertThat(fetch("/me/setup", OWNER).get("profile").asBoolean()).isTrue();
     }
 }

@@ -116,7 +116,14 @@ public class CompanyService implements CompanyLookup {
             throw new BusinessRuleException("Set a storefront address before publishing the storefront");
         }
         applySettings(company, request, slug);
+        company.setProfileReviewed(true);
         return toView(companies.saveAndFlush(company));
+    }
+
+    @Transactional(readOnly = true)
+    public CompanyRepository.SetupProgress setupProgress() {
+        var context = accessPolicy.requireCompanyPermission(Permission.COMPANY_MANAGE);
+        return companies.setupProgress(context.companyId());
     }
 
     private Company load(Long id) {

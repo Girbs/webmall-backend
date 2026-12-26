@@ -5,6 +5,7 @@ import com.webmall.company.api.CompanyView;
 import com.webmall.company.api.RegisterCompanyRequest;
 import com.webmall.company.api.UpdateCompanyRequest;
 import com.webmall.company.service.CompanyService;
+import com.webmall.company.repository.CompanyRepository;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -54,6 +55,11 @@ public class CompanyController {
     @GetMapping("/me")
     public CompanyView current() {
         return service.getCurrent();
+    }
+
+    @GetMapping("/me/setup")
+    public CompanyRepository.SetupProgress setup() {
+        return service.setupProgress();
     }
 
     @PutMapping("/me")

@@ -84,4 +84,7 @@ public class Company extends AuditableEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private CompanyStatus status = CompanyStatus.ACTIVE;
+
+    @Column(name = "profile_reviewed", nullable = false)
+    private boolean profileReviewed;
 }
