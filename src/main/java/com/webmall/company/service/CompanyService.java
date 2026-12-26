@@ -98,8 +98,7 @@ public class CompanyService implements CompanyLookup {
     @Override
     @Transactional(readOnly = true)
     public Long storefrontId(String slug) {
-        return companies.findByStorefrontSlug(slug).filter(Company::isStorefrontPublished)
-                .map(Company::getId).orElseThrow(() -> new com.webmall.shared.exception.BusinessRuleException("Store unavailable"));
+        return companies.storefrontId(slug).orElseThrow(() -> new BusinessRuleException("Store unavailable"));
     }
 
     @Override

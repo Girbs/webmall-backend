@@ -115,7 +115,7 @@ public class CustomerOrderService {
 
     private SalesOrder prepare(PlaceOrderRequest request, CustomerContext ctx, String clientReference, boolean preview) {
         CompanyView company = companies.getView(request.companyId());
-        if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline() || !company.storefrontPublished()) {
+        if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline()) {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
         AddressSnapshot address = customerLookup.activeAddress(ctx.customerId(), request.addressId());

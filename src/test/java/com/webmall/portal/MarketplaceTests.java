@@ -16,6 +16,11 @@ class MarketplaceTests extends OrderTestSupport {
     private static final String AUTH = "/webmall/api/v1/customers";
     @MockBean RecoveryMail mail;
 
+    private String sellerKey(long product) throws Exception {
+        var response = mvc.perform(get(SHOP + "/products/" + product)).andExpect(status().isOk()).andReturn();
+        return json.readTree(response.getResponse().getContentAsString()).get("slug").asText();
+    }
+
     @Test
     void catalogFollowsPostedLotsAndChannel() throws Exception {
         long id = pricedProduct(OWNER,"UNIT","14");
@@ -42,6 +47,48 @@ class MarketplaceTests extends OrderTestSupport {
         mvc.perform(get(path)).andExpect(status().isNotFound());
     }
 
+    @Test
+    void sellOnlineWithoutCustomStorefront() throws Exception {
+        long company = companyId(OWNER), branch = defaultBranchId(OWNER);
+        jdbc.update("update company set storefront_published=false,storefront_slug=null,tagline='Private draft' where id=?",company);
+        String key = "~" + company;
+        String seller = SHOP + "/sellers/" + key;
+        try {
+            String sku = "LIVE" + System.nanoTime();
+            String body = """
+                    {"sku":"%s","name":"%s","unit":"UNIT","salePrice":10,"online":true,"inStore":true}
+                    """.formatted(sku,sku);
+            var created = mvc.perform(as(post(BASE+"/me/products"),OWNER,body)).andExpect(status().isCreated()).andReturn();
+            long id = json.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+            String product = SHOP+"/products/"+id;
+            String search = SHOP+"/products?merchant="+key+"&q="+sku;
+            long receipt = draft(OWNER,branch,id,"5","2").get("id").asLong();
+            mvc.perform(get(product)).andExpect(status().isNotFound());
+            mvc.perform(get(seller)).andExpect(status().isOk()).andExpect(jsonPath("$.email").doesNotExist())
+                    .andExpect(jsonPath("$.tagline").doesNotExist()).andExpect(jsonPath("$.phone").doesNotExist());
+            mvc.perform(get(SHOP+"/sellers")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[*].slug",org.hamcrest.Matchers.hasItem(key)));
+            mvc.perform(as(post(BASE+"/me/receptions/"+receipt+"/post"),OWNER,"")).andExpect(status().isOk());
+            mvc.perform(get(product)).andExpect(jsonPath("$.available").value(5)).andExpect(jsonPath("$.slug").value(key));
+            stockIn(OWNER,branch,id,"2","1");
+            mvc.perform(get(search)).andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].available").value(7));
+            String buyer=shopper();
+            String basket = """
+                    {"merchant":"%s","addressId":%d,"lines":[{"productId":%d,"quantity":7}]}
+                    """.formatted(key,addressOf(buyer),id);
+            mvc.perform(post(AUTH+"/me/orders/quote").header("X-Mock-User",buyer)
+                    .contentType("application/json").content(basket)).andExpect(status().isOk());
+            order(buyer,orderBody(company,addressOf(buyer),null,id,"7"),201);
+            mvc.perform(get(product)).andExpect(status().isNotFound());
+            mvc.perform(get(seller)).andExpect(status().isOk());
+            stockIn(OWNER,branch,id,"1","1");
+            mvc.perform(get(product)).andExpect(jsonPath("$.available").value(1));
+        } finally {
+            jdbc.update("update company set storefront_published=true,storefront_slug=concat('shop-',id),tagline=null where id=?",company);
+        }
+    }
+
     private MockHttpSession call(String action, String payload, int code) throws Exception {
         var result = mvc.perform(post(AUTH+"/"+action).secure(true).contentType("application/json").content(payload))
                 .andExpect(status().is(code)).andReturn();
@@ -66,6 +113,13 @@ class MarketplaceTests extends OrderTestSupport {
         var session = call("login",credentials,200);
         mvc.perform(get(AUTH+"/me").secure(true).session(session)).andExpect(jsonPath("$.email").value(email));
         mvc.perform(get(BASE+"/me").secure(true).session(session)).andExpect(status().isUnauthorized());
+        long item = pricedProduct(OWNER,"UNIT","15");
+        stockIn(OWNER,defaultBranchId(OWNER),item,"2","1");
+        for (String path : new String[]{SHOP+"/products/"+item, SHOP+"/sellers/"+sellerKey(item)}) {
+            var guest=mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+            mvc.perform(get(path).secure(true).session(session)).andExpect(status().isOk())
+                    .andExpect(content().json(guest.getContentAsString(),true));
+        }
         call("forgot-password",address+"}",202);
         verify(mail,timeout(5000)).customerLink(eq(email),token.capture(),eq(false));
         String reset = "{\"token\":\"" + token.getValue() + "\",\"password\":\"another blue bicycle\"}";
@@ -77,20 +131,23 @@ class MarketplaceTests extends OrderTestSupport {
     }
 
     @Test
-    void onlyPublishedMerchantsAndActiveProductsAcrossBranches() throws Exception {
+    void onlyAuthorizedMerchantsAndActiveProductsAcrossBranches() throws Exception {
         long id = pricedProduct(OWNER, "UNIT", "10");
         String path = SHOP + "/products/" + id;
         stockIn(OWNER, defaultBranchId(OWNER), id, "3", "1");
         stockIn(OWNER, newBranch(OWNER), id, "4", "2");
         mvc.perform(get(path)).andExpect(jsonPath("$.available").value(7));
         long company = companyId(OWNER);
+        String seller = SHOP + "/sellers/" + sellerKey(id);
         try {
             jdbc.update("update company set status='SUSPENDED' where id=?", company);
             mvc.perform(get(path)).andExpect(status().isNotFound());
-            jdbc.update("update company set status='ACTIVE', storefront_published=false where id=?", company);
+            mvc.perform(get(seller)).andExpect(status().isNotFound());
+            jdbc.update("update company set status='ACTIVE', sells_online=false, sells_in_store=true where id=?", company);
             mvc.perform(get(path)).andExpect(status().isNotFound());
+            mvc.perform(get(seller)).andExpect(status().isNotFound());
         } finally {
-            jdbc.update("update company set status='ACTIVE', storefront_published=true where id=?", company);
+            jdbc.update("update company set status='ACTIVE', sells_online=true where id=?", company);
         }
         jdbc.update("update product set status='INACTIVE' where id=?", id);
         mvc.perform(get(path)).andExpect(status().isNotFound());
@@ -151,7 +208,6 @@ class MarketplaceTests extends OrderTestSupport {
         var saved = json.readTree(result.getResponse().getContentAsString());
         long id = saved.get("id").asLong();
         stockIn(OWNER,branch,id,"8","2");
-        jdbc.update("update company set storefront_slug=concat('shop-',id),storefront_published=true where id=?",companyId(OWNER));
         for (boolean online : new boolean[]{true,false}) {
             for (boolean inStore : new boolean[]{true,false}) {
                 String update = """
@@ -183,9 +239,11 @@ class MarketplaceTests extends OrderTestSupport {
             jdbc.update("update product set name='Shared kettle' where id=?",product);
             stockIn(owner,defaultBranchId(owner),product,"3","2");
         }
+        mvc.perform(get(SHOP + "/sellers").param("q", "Example Shop"))
+                .andExpect(jsonPath("$.items[0].merchant").value("Example Shop"));
         String url = SHOP + "/products?q=kettle";
         mvc.perform(get(url)).andExpect(jsonPath("$.items.length()").value(2));
-        mvc.perform(get(url+"&merchant=shop-"+companyId(other))).andExpect(jsonPath("$.items.length()").value(1))
+        mvc.perform(get(url+"&merchant=~"+companyId(other))).andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].merchant").value("Example Shop"));
     }
     @Test
@@ -195,8 +253,8 @@ class MarketplaceTests extends OrderTestSupport {
         stockIn(OWNER,branch,product,"3","2");
         String user = shopper();
         String basket = """
-            {"merchant":"shop-%d","addressId":%d,"lines":[{"productId":%d,"quantity":2}]}
-            """.formatted(companyId(OWNER),addressOf(user),product);
+            {"merchant":"%s","addressId":%d,"lines":[{"productId":%d,"quantity":2}]}
+            """.formatted(sellerKey(product),addressOf(user),product);
         String path = AUTH+"/me/orders/";
         mvc.perform(get(SHOP+"/items?ids="+product)).andExpect(jsonPath("$[0].available").value(3));
         mvc.perform(post(path+"quote").header("X-Mock-User",shopper()).contentType("application/json").content(basket))

@@ -8,6 +8,9 @@ import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
 import java.util.List;
 
+import static com.webmall.company.api.CompanyLookup.ONLINE_SELLER;
+import static com.webmall.company.api.CompanyLookup.SELLER_KEY;
+
 /** Only public projections leave this boundary. A product has one unit and one price across its lots. */
 @RestController
 @RequestMapping("/webmall/api/v1/marketplace")
@@ -40,15 +43,47 @@ public class MarketplaceController {
                 group by l.product_id,l.company_id
             ) stock on stock.product_id=p.id and stock.company_id=c.id
             """;
-    private static final String ELIGIBLE = """
-            where c.status='ACTIVE' and c.sells_online and c.storefront_published and c.storefront_slug is not null
-              and p.status='ACTIVE' and p.online and p.sale_price>0 and stock.available>0
-            """;
+    private static final String ELIGIBLE = " where " + ONLINE_SELLER
+            + " and p.status='ACTIVE' and p.online and p.sale_price>0 and stock.available>0 ";
     private static final String CATALOG = CATALOG_FROM + ELIGIBLE;
     private static final String PRODUCTS = """
             select p.id,p.name,p.image_url,p.description,p.unit,p.sale_price as price,c.currency,
-                   c.display_name as merchant,c.storefront_slug as slug,k.name as category,stock.available
-            """ + CATALOG;
+                   c.display_name as merchant,k.name as category,stock.available,
+            """ + SELLER_KEY + " as slug " + CATALOG;
+
+    public record Seller(String slug, String merchant, String logoUrl, String tagline, String description,
+                         String website, String country, String cities) {}
+    public record Directory(List<Seller> items, boolean more) {}
+
+    private static final String RETAIL = "status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>''";
+    private static final String SELLERS = "select " + SELLER_KEY + """
+             as slug,c.display_name as merchant,c.country,
+             case when c.storefront_published then c.logo_url end as logo_url,
+             case when c.storefront_published then c.tagline end as tagline,
+             case when c.storefront_published then c.description end as description,
+             case when c.storefront_published then c.website end as website,
+             (select string_agg(distinct trim(city), ', ' order by trim(city)) from branch
+              where company_id=c.id and
+            """ + RETAIL + ") as cities from company c where " + ONLINE_SELLER;
+
+    @GetMapping("/sellers")
+    public Directory sellers(@RequestParam(defaultValue="") @Size(max=120) String q,
+                             @RequestParam(defaultValue="") @Size(max=120) String city,
+                             @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
+                             @RequestParam(defaultValue="24") @Min(1) @Max(60) int size) {
+        String sql = SELLERS + " and position(lower(:q) in lower(c.display_name)) > 0"
+                + " and (:city='' or exists (select 1 from branch where company_id=c.id and "
+                + RETAIL + " and trim(city)=:city)) order by c.display_name,c.id limit :limit offset :offset";
+        var rows = db.sql(sql).param("q",q.trim()).param("city",city).param("limit",size+1)
+                .param("offset",page*size).query(Seller.class).list();
+        return new Directory(rows.subList(0, Math.min(size,rows.size())), rows.size()>size);
+    }
+
+    @GetMapping("/sellers/{slug}")
+    public Seller seller(@PathVariable @Size(max=80) String slug) {
+        return db.sql(SELLERS + " and " + SELLER_KEY + "=:slug").param("slug",slug)
+                .query(Seller.class).optional().orElseThrow(() -> new NotFoundException("Seller",slug));
+    }
 
     @org.springframework.beans.factory.annotation.Value("${WEBMALL_MARKETPLACE_ORIGIN:}")
     private String origin;
@@ -71,7 +106,8 @@ public class MarketplaceController {
 
     @GetMapping("/filters")
     public List<Facet> filters() {
-        return db.sql("select distinct c.display_name as merchant,c.storefront_slug as slug,k.name as category,c.currency,parent.name as parent_category,store.city "
+        return db.sql("select distinct c.display_name as merchant," + SELLER_KEY
+                + " as slug,k.name as category,c.currency,parent.name as parent_category,store.city "
                 + CATALOG_FROM + """
                     left join (select distinct company_id, trim(city) as city from branch
                                where status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>'') store
@@ -108,15 +144,17 @@ public class MarketplaceController {
         };
         String sql = PRODUCTS + """
                  and (:q='' or lower(p.name) like lower(:term) escape '!' or lower(c.display_name) like lower(:term) escape '!')
-                 and (:category='' or k.name=:category or parent.name=:category) and (:merchant='' or c.storefront_slug=:merchant)
+                 and (:category='' or k.name=:category or parent.name=:category)
                  and (:currency='' or c.currency=:currency)
-                """ + (min == null ? "" : " and p.sale_price>=:min")
+                """ + (merchant.isBlank() ? "" : " and " + SELLER_KEY + "=:merchant")
+                + (min == null ? "" : " and p.sale_price>=:min")
                 + (max == null ? "" : " and p.sale_price<=:max")
                 + " order by " + order + "p.id desc limit :limit offset :offset";
         var query = db.sql(sql).param("q", q).param("term", "%" + q.trim().replace("!", "!!")
                         .replace("%", "!%").replace("_", "!_") + "%")
-                .param("category", category).param("merchant", merchant).param("currency", currency)
+                .param("category", category).param("currency", currency)
                 .param("limit", size+1).param("offset", page*size);
+        if (!merchant.isBlank()) query.param("merchant", merchant);
         if (min != null) query.param("min", min);
         if (max != null) query.param("max", max);
         var rows = query.query(Listing.class).list();

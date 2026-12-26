@@ -5,7 +5,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CompanyRepository extends JpaRepository<Company, Long> {
 
-    java.util.Optional<Company> findByStorefrontSlug(String slug);
+    @org.springframework.data.jpa.repository.Query(value = "select c.id from company c where "
+            + com.webmall.company.api.CompanyLookup.ONLINE_SELLER + " and "
+            + com.webmall.company.api.CompanyLookup.SELLER_KEY + " = :slug", nativeQuery = true)
+    java.util.Optional<Long> storefrontId(@org.springframework.data.repository.query.Param("slug") String slug);
 
     interface SetupProgress {
         boolean getProfile();
