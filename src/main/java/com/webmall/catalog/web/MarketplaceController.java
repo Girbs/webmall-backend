@@ -1,0 +1,93 @@
+package com.webmall.catalog.web;
+
+import com.webmall.shared.exception.NotFoundException;
+import jakarta.validation.constraints.*;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+/** Only public projections leave this boundary. A product has one unit and one price across its lots. */
+@RestController
+@RequestMapping("/webmall/api/v1/marketplace")
+public class MarketplaceController {
+    private final JdbcClient db;
+
+    public MarketplaceController(JdbcClient db) { this.db = db; }
+
+    public record Listing(long id, String name, String imageUrl, String description, String unit,
+                          BigDecimal price, String currency, String merchant, String slug, String category,
+                          BigDecimal available) {}
+    public record Page(List<Listing> items, boolean more) {}
+    public record Facet(String merchant, String slug, String category, String currency) {}
+
+    private static final String CATALOG = """
+            from product p
+            join company c on c.id=p.company_id
+            left join product_category k on k.id=p.category_id and k.status='ACTIVE'
+            join (
+                select l.product_id, l.company_id, sum(l.quantity_received-coalesce(m.spent,0)) as available
+                from reception_line l
+                join reception r on r.id=l.reception_id and r.company_id=l.company_id and r.branch_id=l.branch_id
+                join branch b on b.id=l.branch_id and b.company_id=l.company_id
+                left join (select company_id,stock_id,sum(quantity) spent from lot_outflow
+                           group by company_id,stock_id) m on m.stock_id=l.id and m.company_id=l.company_id
+                where r.status='POSTED' and b.status='ACTIVE'
+                and not exists (select 1 from stock_count sc where sc.company_id=l.company_id
+                                and sc.branch_id=b.id and sc.status='OPEN')
+                group by l.product_id,l.company_id
+            ) stock on stock.product_id=p.id and stock.company_id=c.id
+            where c.status='ACTIVE' and c.sells_online and c.storefront_published and c.storefront_slug is not null
+              and p.status='ACTIVE' and p.online and p.sale_price>0 and stock.available>0
+            """;
+    private static final String PRODUCTS = """
+            select p.id,p.name,p.image_url,p.description,p.unit,p.sale_price as price,c.currency,
+                   c.display_name as merchant,c.storefront_slug as slug,k.name as category,stock.available
+            """ + CATALOG;
+
+    @GetMapping("/filters")
+    public List<Facet> filters() {
+        return db.sql("select distinct c.display_name as merchant,c.storefront_slug as slug,k.name as category,c.currency "
+                + CATALOG + " order by merchant,category").query(Facet.class).list();
+    }
+
+    @GetMapping("/products/{id}")
+    public Listing product(@PathVariable long id) {
+        return db.sql(PRODUCTS + " and p.id=?").param(id).query(Listing.class).optional()
+                .orElseThrow(() -> new NotFoundException("Product", id));
+    }
+
+    @GetMapping("/products")
+    public Page products(@RequestParam(defaultValue="") @Size(max=120) String q,
+                         @RequestParam(defaultValue="") @Size(max=200) String category,
+                         @RequestParam(defaultValue="") @Size(max=80) String merchant,
+                         @RequestParam(defaultValue="") @Size(max=3) String currency,
+                         @RequestParam(required=false) @PositiveOrZero BigDecimal min,
+                         @RequestParam(required=false) @PositiveOrZero BigDecimal max,
+                         @RequestParam(defaultValue="new") String sort,
+                         @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
+                         @RequestParam(defaultValue="24") @Min(1) @Max(60) int size) {
+        String order = switch (sort) {
+            case "low" -> "c.currency,p.sale_price,";
+            case "high" -> "c.currency,p.sale_price desc,";
+            case "name" -> "p.name,";
+            default -> "";
+        };
+        String sql = PRODUCTS + """
+                 and (:q='' or lower(p.name) like lower(:term) escape '!' or lower(c.display_name) like lower(:term) escape '!')
+                 and (:category='' or k.name=:category) and (:merchant='' or c.storefront_slug=:merchant)
+                 and (:currency='' or c.currency=:currency)
+                """ + (min == null ? "" : " and p.sale_price>=:min")
+                + (max == null ? "" : " and p.sale_price<=:max")
+                + " order by " + order + "p.id desc limit :limit offset :offset";
+        var query = db.sql(sql).param("q", q).param("term", "%" + q.trim().replace("!", "!!")
+                        .replace("%", "!%").replace("_", "!_") + "%")
+                .param("category", category).param("merchant", merchant).param("currency", currency)
+                .param("limit", size+1).param("offset", page*size);
+        if (min != null) query.param("min", min);
+        if (max != null) query.param("max", max);
+        var rows = query.query(Listing.class).list();
+        return new Page(rows.subList(0, Math.min(size, rows.size())), rows.size()>size);
+    }
+}

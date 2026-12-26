@@ -53,7 +53,16 @@ public class RecoveryMail {
         this.from = from;
     }
 
-    public boolean enabled() {
+    private String marketplace = "";
+
+    @Value("${WEBMALL_MARKETPLACE_ORIGIN:}")
+    void marketplaceOrigin(String value) { marketplace = value.trim().replaceFirst("/$", ""); }
+
+    public boolean enabled() { return enabled(origin); }
+
+    public boolean customerEnabled() { return enabled(marketplace); }
+
+    private boolean enabled(String origin) {
         boolean configured = switch (provider) {
             case "ses" -> ses.isPresent();
             case "resend" -> !key.isBlank();
@@ -64,18 +73,35 @@ public class RecoveryMail {
     }
 
     public void invitation(String email, String token) {
+        if (!enabled()) throw new IllegalStateException("Recovery email unavailable");
         send(email, "Reset your Webmall merchant password",
                 "Use this link within 30 minutes to choose a new password:\n\n" + origin + "/reset-password#" + token
                 + "\n\nIf you did not request a password reset, ignore this message. Your password has not changed.");
     }
 
     public void confirmation(String email) {
+        if (!enabled()) throw new IllegalStateException("Recovery email unavailable");
         send(email, "Your Webmall merchant password changed",
                 "Your password was changed and previous sessions ended. If this was not you, contact Webmall support immediately.");
     }
 
+    public void customerLink(String email, String token, boolean verification) {
+        if (!customerEnabled()) throw new IllegalStateException("Customer email unavailable");
+        String action = verification ? "Verify your email" : "Reset your password";
+        String path = verification ? "/verify-email#" : "/reset-password#";
+        send(email, "Webmall | " + action, action + " within " + (verification ? "24 hours" : "30 minutes")
+                + " using this link:\n\n" + marketplace + path + token
+                + "\n\nIf you did not request this, ignore this email.\nWebmall Marketplace");
+    }
+
+    public void customerNotice(String email, boolean welcome) {
+        if (!customerEnabled()) throw new IllegalStateException("Customer email unavailable");
+        send(email, welcome ? "Welcome to Webmall" : "Your Webmall password changed",
+                welcome ? "Your email is verified. Sign in to Webmall Marketplace at " + marketplace + "/sign-in"
+                        : "Your Webmall password changed and previous sessions ended. Contact Webmall support if this was unexpected.");
+    }
+
     private void send(String email, String subject, String text) {
-        if (!enabled()) throw new IllegalStateException("Recovery email unavailable");
         if ("ses".equals(provider)) {
             var message = SendEmailRequest.builder().fromEmailAddress(from)
                     .destination(d -> d.toAddresses(email))

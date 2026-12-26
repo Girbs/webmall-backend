@@ -34,8 +34,10 @@ public interface OrderLineRepository extends JpaRepository<OrderLine, Long> {
                              @Param("at") java.time.Instant at);
 
     /** Quantity reserved from each lot by orders that are not cancelled (shipping does not change it: it already left). */
-    @Query("select l.stockId, sum(l.quantity) from OrderLine l where l.companyId = :companyId "
-            + "and l.stockId in :lotIds and l.order.status <> com.webmall.sales.domain.OrderStatus.CANCELLED "
-            + "group by l.stockId")
+    @Query(value = """
+            select stock_id, sum(quantity) from lot_outflow
+            where company_id=:companyId and stock_id in (:lotIds) and movement='ORDER'
+            group by stock_id
+            """, nativeQuery = true)
     List<Object[]> outflowByLot(@Param("companyId") Long companyId, @Param("lotIds") Collection<Long> lotIds);
 }

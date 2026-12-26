@@ -25,12 +25,15 @@ public final class CatalogDtos {
             Long categoryId,
             UnitOfMeasure unit,
             @DecimalMin(value = "0", message = "must not be negative") BigDecimal salePrice,
+            Boolean online, Boolean inStore,
+            @Size(max = 1024) @Pattern(regexp = "https://[a-zA-Z0-9.-]+/[^\\s]*") String imageUrl,
             RecordStatus status,
             Long version) {
     }
 
     public record ProductView(Long id, String sku, String name, String description, String barcode, Long categoryId,
-                              UnitOfMeasure unit, BigDecimal salePrice, RecordStatus status, Instant updatedAt,
+                              UnitOfMeasure unit, BigDecimal salePrice, boolean online, boolean inStore, String imageUrl,
+                              RecordStatus status, Instant updatedAt,
                               Long version) {
     }
 

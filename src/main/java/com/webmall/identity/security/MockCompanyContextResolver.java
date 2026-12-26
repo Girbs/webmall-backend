@@ -41,6 +41,7 @@ public class MockCompanyContextResolver implements CompanyContextResolver {
     @Override
     @Transactional(readOnly = true)
     public Optional<CompanyContext> resolve(HttpServletRequest request) {
+        if (CustomerSessions.signedIn(request)) return Optional.empty();
         String header = request.getHeader(MOCK_USER_HEADER);
         String email = header == null || header.isBlank() ? defaultEmail : header.trim();
         return users.findByUserEmailIgnoreCaseOrderByIdAsc(email).stream()

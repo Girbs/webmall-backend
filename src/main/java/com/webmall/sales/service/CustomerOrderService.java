@@ -107,7 +107,7 @@ public class CustomerOrderService {
         }
 
         CompanyView company = companies.getView(request.companyId());
-        if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline()) {
+        if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline() || !company.storefrontPublished()) {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
         AddressSnapshot address = customerLookup.activeAddress(ctx.customerId(), request.addressId());

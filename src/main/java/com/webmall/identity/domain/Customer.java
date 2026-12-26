@@ -35,6 +35,14 @@ public class Customer extends AuditableEntity {
     @Column(nullable = false, length = 10)
     private RecordStatus status = RecordStatus.ACTIVE;
 
+    private java.time.Instant verifiedAt;
+    private java.time.Instant termsAcceptedAt;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(length = 64)
+    private String verificationHash;
+    private java.time.Instant verificationExpiresAt;
+
     public boolean isActive() {
         return status == RecordStatus.ACTIVE;
     }

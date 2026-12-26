@@ -23,9 +23,10 @@ abstract class OrderTestSupport extends PortalApiTestSupport {
 
     /** A new active product of the user's company with a sale price. */
     protected long pricedProduct(String user, String unit, String price) throws Exception {
+        jdbc.update("update company set storefront_published=true, storefront_slug=concat('shop-',id) where id=? and sells_online=true and storefront_slug is null", companyId(user));
         String sku = "ORD-" + System.nanoTime();
         String body = "{\"sku\":\"" + sku + "\",\"name\":\"Item " + sku + "\",\"unit\":\"" + unit
-                + "\",\"salePrice\":" + price + "}";
+                + "\",\"online\":true,\"salePrice\":" + price + "}";
         return json.readTree(mvc.perform(as(post(BASE + "/me/products"), user, body))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
     }

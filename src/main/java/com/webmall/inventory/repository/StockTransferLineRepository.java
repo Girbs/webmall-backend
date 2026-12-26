@@ -11,8 +11,10 @@ import java.util.List;
 public interface StockTransferLineRepository extends JpaRepository<StockTransferLine, Long> {
 
     /** Quantity taken from each lot by transfers that are still in transit or already received (not cancelled ones). */
-    @Query("select l.sourceStockId, sum(l.quantity) from StockTransferLine l where l.companyId = :companyId "
-            + "and l.sourceStockId in :lotIds and l.transfer.status <> com.webmall.inventory.domain.TransferStatus.CANCELLED "
-            + "group by l.sourceStockId")
+    @Query(value = """
+            select stock_id, sum(quantity) from lot_outflow
+            where company_id=:companyId and stock_id in (:lotIds) and movement='TRANSFER'
+            group by stock_id
+            """, nativeQuery = true)
     List<Object[]> outflowByLot(@Param("companyId") Long companyId, @Param("lotIds") Collection<Long> lotIds);
 }

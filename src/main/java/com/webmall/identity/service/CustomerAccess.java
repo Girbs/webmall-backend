@@ -1,0 +1,146 @@
+package com.webmall.identity.service;
+
+import com.webmall.identity.domain.Customer;
+import com.webmall.identity.repository.CustomerRepository;
+import com.webmall.identity.security.CustomerSessions;
+import com.webmall.shared.exception.BusinessRuleException;
+import com.webmall.shared.security.UnauthenticatedException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class CustomerAccess {
+    private final CustomerService profiles;
+    private final CustomerRepository customers;
+    private final PasswordRecovery recovery;
+    private final PasswordEncoder encoder;
+    private final RecoveryMail mail;
+    private final TransactionTemplate tx;
+    private final JdbcTemplate db;
+
+    public void limit(String key) { recovery.throttleCustomer(key, 5); }
+
+    public void limitSource(String address) { recovery.throttleCustomer("source:" + address, 100); }
+
+    private void checkMail(String email) {
+        if (!mail.customerEnabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        limit("mail:" + email);
+    }
+
+    private String encode(String password, String name, String email) {
+        return recovery.encode(password, new AccessLinkService.Invitation("", name, email));
+    }
+
+    public void register(String email, String first, String last, String password) {
+        checkMail(email);
+        String encoded = encode(password, first + " " + last, email);
+        if (recovery.reserved(email)) return;
+        String token = recovery.token();
+        // Complete registration before accepting the request. Only delivery runs on the mail queue.
+        try {
+            boolean created = Boolean.TRUE.equals(tx.execute(status -> {
+                var c = profiles.createIfAbsent(email);
+                if (c == null) return false;
+                var person = c.getUser();
+                person.setFirstName(first);
+                person.setLastName(last);
+                person.setPasswordHash(encoded);
+                c.setTermsAcceptedAt(Instant.now());
+                issue(c, token);
+                profiles.saveNew(c);
+                return true;
+            }));
+            if (created) recovery.enqueue(() -> mail.customerLink(email, token, true));
+        } catch (org.springframework.dao.DataIntegrityViolationException race) {
+            if (customers.findByUserEmailIgnoreCase(email).isEmpty()) throw race;
+        }
+    }
+
+    private void issue(Customer c, String token) {
+        c.setVerificationHash(AccessLinkService.hash(token));
+        c.setVerificationExpiresAt(Instant.now().plusSeconds(86400));
+    }
+
+    public void request(String email, boolean verification) {
+        checkMail(email);
+        recovery.enqueue(() -> {
+            String token = recovery.token();
+            String recipient = tx.execute(status -> {
+                var c = customers.findByUserEmailIgnoreCase(email).orElse(null);
+                if (c == null || recovery.reserved(email)) return null;
+                if (!verification) return CustomerSessions.enabled(c)
+                        ? recovery.storeReset(c.getUser(), AccessLinkService.hash(token)) : null;
+                if (c.getVerifiedAt() != null || c.getVerificationHash() == null || !c.isActive()) return null;
+                issue(c, token);
+                return c.getUser().getEmail();
+            });
+            if (recipient != null) mail.customerLink(recipient, token, verification);
+        });
+    }
+
+    // Require the signup password as well as mailbox control to prevent pre-registration hijacking.
+    public void verify(String token, String password) {
+        String hash = AccessLinkService.hash(token);
+        limit("verify:" + hash);
+        String email = tx.execute(status -> {
+            var c = customers.findByVerificationHash(hash).orElseThrow(UnauthenticatedException::new);
+            if (com.webmall.identity.security.CustomerContexts.of(c).isEmpty() || c.getVerifiedAt() != null || !Instant.now().isBefore(c.getVerificationExpiresAt())
+                    || !encoder.matches(password, c.getUser().getPasswordHash())) throw new UnauthenticatedException();
+            c.setVerifiedAt(Instant.now());
+            c.setVerificationHash(null);
+            c.setVerificationExpiresAt(null);
+            return c.getUser().getEmail();
+        });
+        notice(email, true);
+    }
+
+    private void notice(String email, boolean welcome) {
+        try {
+            mail.customerNotice(email, welcome);
+        } catch (RuntimeException failure) {
+            log.error("Customer notification delivery failed after account update");
+        }
+    }
+
+    public void reset(String token, String password) {
+        String hash = AccessLinkService.hash(token);
+        limit("reset:" + hash);
+        String email = tx.execute(status -> {
+            var matches = db.queryForList("select email from app_user where reset_hash=? and reset_expires_at>current_timestamp",
+                    String.class, hash);
+            if (matches.isEmpty()) throw new UnauthenticatedException();
+            var user = customers.findByUserEmailIgnoreCase(matches.get(0)).filter(CustomerSessions::enabled)
+                    .orElseThrow(UnauthenticatedException::new).getUser();
+            recovery.consumeReset(user, hash, encode(password, user.getFullName(), user.getEmail()));
+            return user.getEmail();
+        });
+        notice(email, false);
+    }
+
+    public void change(long id, String current, String password) {
+        limit("change:" + id);
+        String email = tx.execute(status -> {
+            var user = customers.findById(id).filter(CustomerSessions::enabled)
+                    .orElseThrow(UnauthenticatedException::new).getUser();
+            if (!encoder.matches(current, user.getPasswordHash()) || password.equals(current))
+                throw new BusinessRuleException("Check your current password and choose a different new password");
+            String encoded = encode(password, user.getFullName(), user.getEmail());
+            if (db.update("""
+                    update app_user set password_hash=?,reset_hash=null,reset_expires_at=null,
+                    version=version+1,updated_at=current_timestamp where id=? and version=?
+                    """, encoded, user.getId(), user.getVersion()) != 1) throw new UnauthenticatedException();
+            return user.getEmail();
+        });
+        notice(email, false);
+    }
+}

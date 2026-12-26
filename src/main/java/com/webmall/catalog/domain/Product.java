@@ -24,6 +24,11 @@ public class Product extends AuditableEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    private boolean online;
+    private boolean inStore = true;
+    @Column(length = 1024)
+    private String imageUrl;
+
     @Column(name = "company_id", nullable = false, updatable = false)
     private Long companyId;
 

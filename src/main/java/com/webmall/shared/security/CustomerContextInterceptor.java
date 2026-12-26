@@ -23,6 +23,7 @@ public class CustomerContextInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true; // CORS preflight carries no credentials
         }
+        response.setHeader("Cache-Control", "no-store");
         Optional<CustomerContext> context = resolver.orderedStream()
                 .map(r -> r.resolve(request))
                 .flatMap(Optional::stream)

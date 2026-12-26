@@ -3,7 +3,6 @@ package com.webmall.identity.web;
 import com.webmall.identity.api.CustomerDtos.AddressRequest;
 import com.webmall.identity.api.CustomerDtos.AddressView;
 import com.webmall.identity.api.CustomerDtos.CustomerView;
-import com.webmall.identity.api.CustomerDtos.RegisterCustomerRequest;
 import com.webmall.identity.api.CustomerDtos.UpdateCustomerRequest;
 import com.webmall.identity.service.CustomerAddressService;
 import com.webmall.identity.service.CustomerService;
@@ -13,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-/** The customer side of the platform. Registration is public; everything under /me is the signed-in customer's own. */
+/** Customer profile and addresses are scoped to the current session. */
 @RestController
 @RequestMapping("/webmall/api/v1/customers")
 public class CustomerController {
@@ -26,20 +25,16 @@ public class CustomerController {
         this.addresses = addresses;
     }
 
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public CustomerView register(@Valid @RequestBody RegisterCustomerRequest request) {
-        return customers.register(request);
-    }
-
     @GetMapping("/me")
     public CustomerView current() {
         return customers.current();
     }
 
     @PutMapping("/me")
-    public CustomerView update(@Valid @RequestBody UpdateCustomerRequest request) {
-        return customers.update(request);
+    public CustomerView update(@Valid @RequestBody UpdateCustomerRequest request, jakarta.servlet.http.HttpServletRequest http) {
+        var result = customers.update(request);
+        com.webmall.identity.security.CustomerSessions.refresh(http, result.version());
+        return result;
     }
 
     @GetMapping("/me/addresses")

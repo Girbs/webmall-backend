@@ -11,8 +11,10 @@ import java.util.List;
 public interface StockAdjustmentItemRepository extends JpaRepository<StockAdjustmentItem, Long> {
 
     /** Quantity that deficit adjustments took out of each lot. Adjustments are final, so all of them count. */
-    @Query("select i.sourceStockId, sum(i.quantity) from StockAdjustmentItem i where i.companyId = :companyId "
-            + "and i.kind = com.webmall.inventory.domain.AdjustmentKind.DEFICIT and i.sourceStockId in :lotIds "
-            + "group by i.sourceStockId")
+    @Query(value = """
+            select stock_id, sum(quantity) from lot_outflow
+            where company_id=:companyId and stock_id in (:lotIds) and movement='DEFICIT'
+            group by stock_id
+            """, nativeQuery = true)
     List<Object[]> deficitByLot(@Param("companyId") Long companyId, @Param("lotIds") Collection<Long> lotIds);
 }

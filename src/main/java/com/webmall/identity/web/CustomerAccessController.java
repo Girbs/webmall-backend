@@ -1,0 +1,92 @@
+package com.webmall.identity.web;
+
+import com.webmall.identity.security.CustomerSessions;
+import com.webmall.identity.security.MerchantSessions;
+import com.webmall.identity.service.CustomerAccess;
+import com.webmall.shared.security.CustomerContextHolder;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Locale;
+
+@RestController
+@RequestMapping("/webmall/api/v1/customers")
+@lombok.extern.slf4j.Slf4j
+@RequiredArgsConstructor
+public class CustomerAccessController {
+    private final CustomerAccess access;
+    private final CustomerSessions sessions;
+
+    public record Signup(@NotBlank @Size(max=75) String firstName, @NotBlank @Size(max=75) String lastName,
+                         @NotBlank @Email @Size(max=254) String email, @NotBlank @Size(min=8,max=256) String password,
+                         @AssertTrue boolean acceptTerms) {}
+    public record EmailRequest(@NotBlank @Email @Size(max=254) String email) {}
+    public record Credentials(@NotBlank @Email @Size(max=254) String email, @NotBlank @Size(max=256) String password) {}
+    public record Link(@NotNull @Pattern(regexp="[A-Za-z0-9_-]{43}") String token,
+                       @NotBlank @Size(min=8,max=256) String password) {}
+    public record Change(@NotBlank @Size(max=256) String current, @NotBlank @Size(min=8,max=256) String password) {}
+
+    @ModelAttribute
+    void secure(HttpServletRequest request, HttpServletResponse response) {
+        MerchantSessions.checkTransport(request);
+        if (!request.getRequestURI().endsWith("/logout")) access.limitSource(request.getRemoteAddr());
+        response.setHeader("Cache-Control", "no-store");
+    }
+
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void register(@Valid @RequestBody Signup data) {
+        access.register(data.email().toLowerCase(Locale.ROOT), data.firstName().trim(), data.lastName().trim(), data.password());
+    }
+
+    @PostMapping("/resend")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void resend(@Valid @RequestBody EmailRequest data) {
+        access.request(data.email().toLowerCase(Locale.ROOT), true);
+    }
+
+    @PostMapping("/forgot-password")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void forgot(@Valid @RequestBody EmailRequest data) {
+        access.request(data.email().toLowerCase(Locale.ROOT), false);
+    }
+
+    @PostMapping("/verify")
+    public void verify(@Valid @RequestBody Link link) {
+        access.verify(link.token(), link.password());
+    }
+
+    @PostMapping("/reset-password")
+    public void reset(@Valid @RequestBody Link link) {
+        access.reset(link.token(), link.password());
+    }
+
+    @PostMapping("/me/password")
+    public void change(@Valid @RequestBody Change data, HttpServletRequest request) {
+        access.change(CustomerContextHolder.require().customerId(), data.current(), data.password());
+        logout(request);
+    }
+
+    @PostMapping("/login")
+    public void login(@Valid @RequestBody Credentials data, HttpServletRequest request) {
+        String email = data.email().toLowerCase(Locale.ROOT);
+        access.limit("login:" + email);
+        try {
+            sessions.login(request, email, data.password());
+            log.info("Customer signed in");
+        } catch (com.webmall.shared.security.UnauthenticatedException denied) {
+            log.warn("Customer sign-in denied");
+            throw denied;
+        }
+    }
+
+    @PostMapping("/logout")
+    public void logout(HttpServletRequest request) {
+        if (CustomerSessions.signedIn(request)) request.getSession(false).invalidate();
+    }
+}

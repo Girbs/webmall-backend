@@ -35,6 +35,7 @@ public class PasswordRecovery {
     private final SecureRandom random = new SecureRandom();
     private final ThreadPoolExecutor queue = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64));
     private final Map<String, Integer> requests = new HashMap<>();
+    private final Map<String, Integer> shopperAttempts = new HashMap<>();
     private Instant window = Instant.EPOCH;
     private final CompanyUserRepository memberships;
     private final MerchantSessions sessions;
@@ -65,25 +66,36 @@ public class PasswordRecovery {
     @PreDestroy
     void stop() { queue.shutdownNow(); }
 
-    private synchronized void throttle(String key) {
+    private void throttle(String key) { throttle(requests, key, 500, 5); }
+
+    void throttleCustomer(String key, int attempts) { throttle(shopperAttempts, key, 5000, attempts); }
+
+    private synchronized void throttle(Map<String, Integer> counters, String key, int capacity, int attempts) {
         if (!Instant.now().isBefore(window)) {
             requests.clear();
+            shopperAttempts.clear();
             window = Instant.now().plusSeconds(300);
         }
-        if (requests.size() >= 500 || requests.merge(key, 1, Integer::sum) > 5)
+        if (counters.size() >= capacity || counters.merge(key, 1, Integer::sum) > attempts)
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
     }
+
+    boolean reserved(String email) { return platformEmail.equalsIgnoreCase(email); }
 
     public void request(String email) {
         if (!mail.enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         throttle(email.toLowerCase(Locale.ROOT));
+        enqueue(() -> issue(email));
+    }
+
+    void enqueue(Runnable task) {
         // Perform the lookup as well as delivery off the request thread to avoid exposing account existence.
         try {
             queue.execute(() -> {
                 try {
-                    issue(email);
+                    task.run();
                 } catch (RuntimeException failure) {
-                    LOG.error("Password recovery request failed. Check database and email delivery configuration.");
+                    LOG.error("Account email request failed. Check database and email delivery configuration.");
                 }
             });
         } catch (RejectedExecutionException busy) {
@@ -91,21 +103,20 @@ public class PasswordRecovery {
         }
     }
 
-    private void issue(String email) {
+    String token() {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private void issue(String email) {
+        String token = token();
         String hash = AccessLinkService.hash(token);
         String recipient = tx.execute(status -> {
             var owner = eligible(email);
             if (owner == null) return null;
             var user = owner.getUser();
-            int updated = db.update("""
-                    update app_user set reset_hash=?, reset_expires_at=?
-                    where id=? and version=? and (reset_expires_at is null or reset_expires_at <= ?)
-                    """, hash, java.sql.Timestamp.from(Instant.now().plusSeconds(LIFETIME_SECONDS)), user.getId(),
-                    user.getVersion(), java.sql.Timestamp.from(Instant.now().plusSeconds(LIFETIME_SECONDS - 60)));
-            return updated == 1 ? user.getEmail() : null;
+            return storeReset(user, hash);
         });
         if (recipient != null) {
             try {
@@ -117,8 +128,17 @@ public class PasswordRecovery {
         }
     }
 
+    String storeReset(com.webmall.identity.domain.User user, String hash) {
+        int updated = db.update("""
+                    update app_user set reset_hash=?, reset_expires_at=?
+                    where id=? and version=? and (reset_expires_at is null or reset_expires_at <= ?)
+                    """, hash, java.sql.Timestamp.from(Instant.now().plusSeconds(LIFETIME_SECONDS)), user.getId(),
+                    user.getVersion(), java.sql.Timestamp.from(Instant.now().plusSeconds(LIFETIME_SECONDS - 60)));
+        return updated == 1 ? user.getEmail() : null;
+    }
+
     private CompanyUser eligible(String email) {
-        if (platformEmail.equalsIgnoreCase(email)) return null;
+        if (reserved(email)) return null;
         var rows = memberships.findByUserEmailIgnoreCaseOrderByIdAsc(email);
         if (rows.size() != 1 || sessions.context(rows.get(0)).isEmpty()) return null;
         return rows.get(0);
@@ -146,15 +166,19 @@ public class PasswordRecovery {
         tx.executeWithoutResult(status -> {
             var owner = lookup(hash);
             var user = owner.getUser();
-            // One atomic consume. Incrementing the identity version also invalidates previous sessions.
-            int updated = db.update("""
-                    update app_user set password_hash=?, reset_hash=null, reset_expires_at=null,
-                        version=version+1, updated_at=current_timestamp
-                    where id=? and version=? and reset_hash=? and reset_expires_at > current_timestamp
-                    """, encoded, user.getId(), user.getVersion(), hash);
-            if (updated != 1) throw new UnauthenticatedException();
+            consumeReset(user, hash, encoded);
         });
         notifyChange(invite.email());
+    }
+
+    void consumeReset(com.webmall.identity.domain.User user, String hash, String encoded) {
+        // One atomic consume. Incrementing the identity version also invalidates previous sessions.
+        int updated = db.update("""
+                update app_user set password_hash=?, reset_hash=null, reset_expires_at=null,
+                    version=version+1, updated_at=current_timestamp
+                where id=? and version=? and reset_hash=? and reset_expires_at > current_timestamp
+                """, encoded, user.getId(), user.getVersion(), hash);
+        if (updated != 1) throw new UnauthenticatedException();
     }
 
     public void change(CompanyContext context, String current, String password) {

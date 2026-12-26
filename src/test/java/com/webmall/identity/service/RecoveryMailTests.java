@@ -31,6 +31,24 @@ class RecoveryMailTests {
                 assertThat(c.getBean(RecoveryMail.class).enabled()).isFalse());
     }
 
+    @Test void customerEmailsUseOnlyTheMarketplaceOrigin() {
+        var ses = mock(SesV2Client.class);
+        var mail = new RecoveryMail(new ObjectMapper(), Optional.of(ses), "ses",
+                "https://merchant.example.org", "", "security@example.org");
+        mail.marketplaceOrigin("https://shop.example.org/");
+        mail.customerLink("customer@example.org", "verification", true);
+        mail.customerLink("customer@example.org", "recovery", false);
+        mail.customerNotice("customer@example.org", true);
+        mail.customerNotice("customer@example.org", false);
+        var messages = ArgumentCaptor.forClass(SendEmailRequest.class);
+        verify(ses, times(4)).sendEmail(messages.capture());
+        var bodies = messages.getAllValues().stream().map(m -> m.content().simple().body().text().data()).toList();
+        assertThat(bodies.get(0)).contains("https://shop.example.org/verify-email#verification");
+        assertThat(bodies.get(1)).contains("https://shop.example.org/reset-password#recovery");
+        assertThat(bodies.get(2)).contains("https://shop.example.org/sign-in");
+        assertThat(bodies.get(3)).doesNotContain("verification", "recovery");
+    }
+
     @Test void sesUsesConfiguredSenderAndSameResetLink() {
         var ses = mock(SesV2Client.class);
         var mail = new RecoveryMail(new ObjectMapper(), Optional.of(ses), "ses",

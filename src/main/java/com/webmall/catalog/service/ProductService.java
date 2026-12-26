@@ -101,6 +101,9 @@ public class ProductService implements ProductLookup {
         if (request.categoryId() != null && !categories.existsById(request.categoryId())) {
             throw new BusinessRuleException("Category " + request.categoryId() + " does not exist");
         }
+        if (request.online() != null) product.setOnline(request.online());
+        if (request.inStore() != null) product.setInStore(request.inStore());
+        product.setImageUrl(blank(request.imageUrl()));
         product.setName(request.name().trim());
         product.setDescription(blank(request.description()));
         product.setBarcode(blank(request.barcode()));
@@ -112,7 +115,8 @@ public class ProductService implements ProductLookup {
 
     static ProductView toView(Product p) {
         return new ProductView(p.getId(), p.getSku(), p.getName(), p.getDescription(), p.getBarcode(),
-                p.getCategoryId(), p.getUnit(), p.getSalePrice(), p.getStatus(), p.getUpdatedAt(), p.getVersion());
+                p.getCategoryId(), p.getUnit(), p.getSalePrice(), p.isOnline(), p.isInStore(),
+                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion());
     }
 
     private static String blank(String value) {

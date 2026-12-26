@@ -57,7 +57,7 @@ class OrderAssembly {
             if (product == null) {
                 throw new NotFoundException("Product", line.productId());
             }
-            if (!product.isActive()) {
+            if (!product.isActive() || !(address == null ? product.isInStore() : product.isOnline())) {
                 throw new BusinessRuleException(product.getName() + " is not available");
             }
             if (product.getSalePrice().signum() <= 0) {
