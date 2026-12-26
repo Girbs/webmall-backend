@@ -20,12 +20,13 @@ public class MarketplaceController {
                           BigDecimal price, String currency, String merchant, String slug, String category,
                           BigDecimal available) {}
     public record Page(List<Listing> items, boolean more) {}
-    public record Facet(String merchant, String slug, String category, String currency) {}
+    public record Facet(String merchant, String slug, String category, String currency, String parentCategory) {}
 
     private static final String CATALOG = """
             from product p
             join company c on c.id=p.company_id
             left join product_category k on k.id=p.category_id and k.status='ACTIVE'
+            left join product_category parent on parent.id=k.parent_id and parent.status='ACTIVE'
             join (
                 select l.product_id, l.company_id, sum(l.quantity_received-coalesce(m.spent,0)) as available
                 from reception_line l
@@ -46,10 +47,34 @@ public class MarketplaceController {
                    c.display_name as merchant,c.storefront_slug as slug,k.name as category,stock.available
             """ + CATALOG;
 
+    @org.springframework.beans.factory.annotation.Value("${WEBMALL_MARKETPLACE_ORIGIN:}")
+    private String origin;
+
+    @GetMapping(value="/sitemap.xml", produces="application/xml")
+    public String sitemap() {
+        String site = origin.trim().replaceFirst("/$", "");
+        if (!site.matches("https://[a-zA-Z0-9.-]+") || site.endsWith(".railway.internal"))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
+        StringBuilder xml = new StringBuilder("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">");
+        for (String path : List.of("/", "/shop", "/businesses", "/about", "/help"))
+            xml.append("<url><loc>").append(site).append(path).append("</loc></url>");
+        db.sql("select p.id,p.name " + CATALOG + " order by p.id limit 49995").query((rs, n) -> {
+            String slug = rs.getString("name").toLowerCase(java.util.Locale.ROOT)
+                    .replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+            return "/product/" + rs.getLong("id") + "/" + (slug.isEmpty() ? "item" : slug);
+        }).list().forEach(path -> xml.append("<url><loc>").append(site).append(path).append("</loc></url>"));
+        return xml.append("</urlset>").toString();
+    }
+
     @GetMapping("/filters")
     public List<Facet> filters() {
-        return db.sql("select distinct c.display_name as merchant,c.storefront_slug as slug,k.name as category,c.currency "
+        return db.sql("select distinct c.display_name as merchant,c.storefront_slug as slug,k.name as category,c.currency,parent.name as parent_category "
                 + CATALOG + " order by merchant,category").query(Facet.class).list();
+    }
+
+    @GetMapping("/items")
+    public List<Listing> items(@RequestParam @Size(min=1,max=100) List<Long> ids) {
+        return db.sql(PRODUCTS + " and p.id in (:ids)").param("ids", ids).query(Listing.class).list();
     }
 
     @GetMapping("/products/{id}")
@@ -76,7 +101,7 @@ public class MarketplaceController {
         };
         String sql = PRODUCTS + """
                  and (:q='' or lower(p.name) like lower(:term) escape '!' or lower(c.display_name) like lower(:term) escape '!')
-                 and (:category='' or k.name=:category) and (:merchant='' or c.storefront_slug=:merchant)
+                 and (:category='' or k.name=:category or parent.name=:category) and (:merchant='' or c.storefront_slug=:merchant)
                  and (:currency='' or c.currency=:currency)
                 """ + (min == null ? "" : " and p.sale_price>=:min")
                 + (max == null ? "" : " and p.sale_price<=:max")

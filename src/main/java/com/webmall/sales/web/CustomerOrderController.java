@@ -1,5 +1,8 @@
 package com.webmall.sales.web;
 
+import com.webmall.sales.api.OrderDtos.Basket;
+import com.webmall.sales.api.OrderDtos.Confirmation;
+import com.webmall.sales.api.OrderDtos.Quote;
 import com.webmall.sales.api.OrderDtos.CustomerOrderView;
 import com.webmall.sales.api.OrderDtos.PlaceOrderRequest;
 import com.webmall.sales.service.CustomerOrderService;
@@ -20,6 +23,12 @@ public class CustomerOrderController {
     public CustomerOrderController(CustomerOrderService orders) {
         this.orders = orders;
     }
+
+    @PostMapping("/quote")
+    public Quote quote(@Valid @RequestBody Basket basket) { return orders.quote(basket); }
+
+    @PostMapping("/confirm")
+    public CustomerOrderView confirm(@Valid @RequestBody Confirmation request) { return orders.confirm(request); }
 
     @GetMapping
     public List<CustomerOrderView> list() {

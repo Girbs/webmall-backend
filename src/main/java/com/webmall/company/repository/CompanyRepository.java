@@ -5,6 +5,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CompanyRepository extends JpaRepository<Company, Long> {
 
+    java.util.Optional<Company> findByStorefrontSlug(String slug);
+
     interface SetupProgress {
         boolean getProfile();
         boolean getCatalog();

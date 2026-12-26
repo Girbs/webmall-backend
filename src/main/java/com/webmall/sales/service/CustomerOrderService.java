@@ -8,6 +8,9 @@ import com.webmall.company.api.CompanyView;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.identity.api.CustomerLookup;
 import com.webmall.identity.api.CustomerLookup.AddressSnapshot;
+import com.webmall.sales.api.OrderDtos.Basket;
+import com.webmall.sales.api.OrderDtos.Confirmation;
+import com.webmall.sales.api.OrderDtos.Quote;
 import com.webmall.sales.api.OrderDtos.CustomerOrderView;
 import com.webmall.sales.api.OrderDtos.PlaceOrderRequest;
 import com.webmall.sales.domain.OrderLine;
@@ -69,7 +72,7 @@ public class CustomerOrderService {
     @Transactional(readOnly = true)
     public List<CustomerOrderView> list() {
         CustomerContext ctx = accessPolicy.require(Permission.ORDER_PLACE);
-        return orders.findByCustomerIdOrderByIdDesc(ctx.customerId()).stream().map(this::view).toList();
+        return views(orders.findByCustomerIdOrderByIdDesc(ctx.customerId()));
     }
 
     @Transactional(readOnly = true)
@@ -106,14 +109,41 @@ public class CustomerOrderService {
             }
         }
 
+        SalesOrder order = prepare(request, ctx, clientReference, false);
+        return new Placed(view(orders.saveAndFlush(order)), true);
+    }
+
+    private SalesOrder prepare(PlaceOrderRequest request, CustomerContext ctx, String clientReference, boolean preview) {
         CompanyView company = companies.getView(request.companyId());
         if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline() || !company.storefrontPublished()) {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
         AddressSnapshot address = customerLookup.activeAddress(ctx.customerId(), request.addressId());
-        SalesOrder order = assembly.prepare(company, branchLookup.activeBranchIdsDefaultFirst(company.id()),
-                request.lines(), ctx.customerId(), address, request.notes(), clientReference);
-        return new Placed(view(orders.saveAndFlush(order)), true);
+        // A quote includes the delivery address, but never allocates an order number or writes stock.
+        return assembly.prepare(company, branchLookup.activeBranchIdsDefaultFirst(company.id()),
+                request.lines(), preview ? null : ctx.customerId(),
+                address, request.notes(), clientReference);
+    }
+
+    private PlaceOrderRequest request(Basket basket, String reference) {
+        return new PlaceOrderRequest(companies.storefrontId(basket.merchant()), basket.addressId(), reference, null, basket.lines());
+    }
+
+    @Transactional
+    public Quote quote(Basket basket) {
+        var ctx = accessPolicy.require(Permission.ORDER_PLACE);
+        var order = prepare(request(basket, null), ctx, null, true);
+        return new Quote(order.getCurrency(), order.getSubtotal(), order.getTaxTotal(), order.getTotal(), order.isPricesIncludeTax());
+    }
+
+    @Transactional
+    public CustomerOrderView confirm(Confirmation confirmation) {
+        accessPolicy.require(Permission.ORDER_PLACE);
+        var result = place(request(confirmation.basket(), confirmation.clientReference())).order();
+        if (!result.currency().equals(confirmation.currency()) || result.total().compareTo(confirmation.total()) != 0) {
+            throw new BusinessRuleException("Prices have changed. Review the updated order before placing it.");
+        }
+        return result;
     }
 
     private CustomerOrderView view(SalesOrder order) {

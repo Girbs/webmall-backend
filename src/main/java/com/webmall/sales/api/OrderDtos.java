@@ -58,6 +58,12 @@ public final class OrderDtos {
             @NotEmpty @Valid List<OrderLineRequest> lines) {
     }
 
+    public record Basket(@NotBlank @Size(max=80) String merchant, @NotNull Long addressId,
+                         @NotEmpty @Size(max=100) List<@NotNull @Valid OrderLineRequest> lines) {}
+
+    public record Confirmation(@NotNull @Valid Basket basket, @NotBlank @Size(max=60) String clientReference,
+                               @NotBlank String currency, @NotNull BigDecimal total) {}
+
     public record ShippingAddress(String recipientName, String phone, String addressLine1, String addressLine2,
                                   String city, String region, String postalCode, String country) {
     }

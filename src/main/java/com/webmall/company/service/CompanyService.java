@@ -97,6 +97,13 @@ public class CompanyService implements CompanyLookup {
     /** Facts about a company for other modules; the caller is responsible for tenant checks. */
     @Override
     @Transactional(readOnly = true)
+    public Long storefrontId(String slug) {
+        return companies.findByStorefrontSlug(slug).filter(Company::isStorefrontPublished)
+                .map(Company::getId).orElseThrow(() -> new com.webmall.shared.exception.BusinessRuleException("Store unavailable"));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public CompanyView getView(Long companyId) {
         return toView(load(companyId));
     }

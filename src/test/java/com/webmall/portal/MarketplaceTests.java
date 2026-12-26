@@ -188,4 +188,34 @@ class MarketplaceTests extends OrderTestSupport {
         mvc.perform(get(url+"&merchant=shop-"+companyId(other))).andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].merchant").value("Example Shop"));
     }
+    @Test
+    void reviewDoesNotReserveAndConfirmationRechecksTotalsStockAndOwnership() throws Exception {
+        long product = pricedProduct(OWNER,"UNIT","10");
+        long branch = defaultBranchId(OWNER);
+        stockIn(OWNER,branch,product,"3","2");
+        String user = shopper();
+        String basket = """
+            {"merchant":"shop-%d","addressId":%d,"lines":[{"productId":%d,"quantity":2}]}
+            """.formatted(companyId(OWNER),addressOf(user),product);
+        String path = AUTH+"/me/orders/";
+        mvc.perform(get(SHOP+"/items?ids="+product)).andExpect(jsonPath("$[0].available").value(3));
+        mvc.perform(post(path+"quote").header("X-Mock-User",shopper()).contentType("application/json").content(basket))
+                .andExpect(status().isNotFound());
+        var result = mvc.perform(post(path+"quote").header("X-Mock-User",user).contentType("application/json").content(basket))
+                .andExpect(status().isOk()).andReturn();
+        var quote=json.readTree(result.getResponse().getContentAsString());
+        String request = """
+            {"basket":%s,"clientReference":"review-test","currency":"%s","total":%s}
+            """.formatted(basket,quote.get("currency").asText(),quote.get("total").asText());
+        mvc.perform(post(path+"confirm").header("X-Mock-User",user).contentType("application/json")
+                .content(request.replace("\"total\":","\"total\":9"))).andExpect(status().isConflict());
+        assertThat(onHand(OWNER,branch,product)).isEqualByComparingTo("3");
+        for(int i=0;i<2;i++) {
+            mvc.perform(post(path+"confirm").header("X-Mock-User",user).contentType("application/json").content(request))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PLACED"));
+        }
+        assertThat(onHand(OWNER,branch,product)).isEqualByComparingTo("1");
+        mvc.perform(post(path+"confirm").header("X-Mock-User",user).contentType("application/json")
+                .content(request.replace("review-test","new-order"))).andExpect(status().isConflict());
+    }
 }

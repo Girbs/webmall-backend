@@ -6,5 +6,7 @@ package com.webmall.company.api;
  */
 public interface CompanyLookup {
 
+    Long storefrontId(String slug);
+
     CompanyView getView(Long companyId);
 }

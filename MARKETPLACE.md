@@ -18,3 +18,10 @@ Deploy the backend first. Back up and rehearse V30 on a PostgreSQL staging copy 
 - Customer POST /customers/register takes firstName, lastName, email, password and acceptTerms=true. POST /customers/resend and /customers/forgot-password take email. All three return 202 for eligible and duplicate or unknown identities with valid input. Registration cannot attach to existing identities.
 - POST /customers/verify takes token and the signup password. POST /customers/reset-password takes token and the new password. Links carry a fragment removed before the router starts. Only a successful submission consumes the hashed single-use credential. Verification expires after 24 hours and reset after 30 minutes.
 - POST /customers/login takes email and password and rotates the secure HTTP-only session. Idle timeout is 15 minutes and absolute lifetime is 8 hours. POST /customers/logout invalidates it. GET /customers/me returns the current profile. PUT /customers/me takes fullName, phone and version. POST /customers/me/password takes current and password. Changing credentials invalidates earlier sessions.
+
+## Storefront checkout
+
+- GET /marketplace/items?ids=1,2 returns only currently eligible public listings, up to 100 requested IDs. Filters include parentCategory. A category search also includes immediate children. GET /marketplace/sitemap.xml uses WEBMALL_MARKETPLACE_ORIGIN.
+- Authenticated POST /customers/me/orders/quote accepts a basket with merchant (published slug), addressId and lines containing productId and quantity. Returns currency, subtotal, tax, total and pricesIncludeTax. No stock is reserved.
+- Authenticated POST /customers/me/orders/confirm accepts basket, clientReference, currency and total. Reuse the client reference when retrying the same order. The existing customer placement service checks ownership and sellable inventory. A currency or total mismatch rolls back placement. Payment is separate.
+- Build the storefront with REACT_APP_VENDOR_URL pointing to the external application and REACT_APP_MERCHANT_URL pointing to the merchant portal. See corporatewebsite/MARKETPLACE.md for deployment checks.
