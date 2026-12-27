@@ -48,14 +48,18 @@ public class CustomerService {
 
     Customer createIfAbsent(String email) {
         if (users.existsByEmailIgnoreCase(email)) return null;
+        Customer customer = shopper();
+        User person = new User();
+        person.setEmail(email);
+        customer.setUser(person);
+        return customer;
+    }
+
+    Customer shopper() {
         PermissionSet standard = permissionSets.findByNameAndCustomFalse(PermissionSet.STANDARD_CUSTOMER)
                 .orElseThrow(() -> new IllegalStateException(
                         "Permission set " + PermissionSet.STANDARD_CUSTOMER + " is missing; run the database migrations"));
-        User person = new User();
-        person.setEmail(email);
-
         Customer customer = new Customer();
-        customer.setUser(person);
         customer.setPermissionSet(standard);
         return customer;
     }

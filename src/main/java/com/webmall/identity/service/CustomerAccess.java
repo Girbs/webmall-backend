@@ -18,6 +18,9 @@ import java.time.Instant;
 @RequiredArgsConstructor
 @Slf4j
 public class CustomerAccess {
+    private final com.webmall.rewards.Rewards rewards;
+    private final com.webmall.identity.repository.UserRepository users;
+    private final Acquisition acquisition;
     private final CustomerService profiles;
     private final CustomerRepository customers;
     private final PasswordRecovery recovery;
@@ -44,7 +47,7 @@ public class CustomerAccess {
         return recovery.encode(password, new AccessLinkService.Invitation("", name, email));
     }
 
-    public void register(String email, String first, String last, String password) {
+    public void register(String email, String first, String last, String password, String referral) {
         checkMail(email);
         String encoded = encode(password, first + " " + last, email);
         if (recovery.reserved(email)) return;
@@ -54,6 +57,9 @@ public class CustomerAccess {
             boolean created = Boolean.TRUE.equals(tx.execute(status -> {
                 var c = profiles.createIfAbsent(email);
                 if (c == null) return false;
+                acquisition.attribute(c,referral,null);
+                c.setAcquisitionSource("ONLINE_REGISTRATION");
+                c.setConsentAt(Instant.now());
                 var person = c.getUser();
                 person.setFirstName(first);
                 person.setLastName(last);
@@ -67,6 +73,31 @@ public class CustomerAccess {
         } catch (org.springframework.dao.DataIntegrityViolationException race) {
             if (customers.findByUserEmailIgnoreCase(email).isEmpty()) throw race;
         }
+    }
+
+    public void shopperAccess(long userId) {
+        String token=recovery.token();
+        String email=tx.execute(status -> {
+            var person=users.findById(userId).orElseThrow(UnauthenticatedException::new);
+            if(person.getIdentityProviderId()!=null || person.getPasswordHash()==null ||
+                    recovery.reserved(person.getEmail()) || person.getStatus()!=com.webmall.shared.domain.RecordStatus.ACTIVE)
+                throw new BusinessRuleException("This identity is not eligible for marketplace sign-in.");
+            checkMail(person.getEmail());
+            var c=customers.findByUserEmailIgnoreCase(person.getEmail()).orElseGet(()->{
+                var profile=profiles.shopper();
+                profile.setUser(person);
+                profile.setAcquisitionSource("ONLINE_REGISTRATION");
+                profile.setTermsAcceptedAt(Instant.now());
+                profile.setConsentAt(Instant.now());
+                return profile;
+            });
+            if (!userId.equals(c.getUser().getId()) || !c.isActive() || c.getVerifiedAt()!=null)
+                throw new BusinessRuleException("Check your existing marketplace profile.");
+            issue(c,token);
+            customers.save(c);
+            return person.getEmail();
+        });
+        recovery.enqueue(()->mail.customerLink(email,token,true));
     }
 
     private void issue(Customer c, String token) {
@@ -100,6 +131,8 @@ public class CustomerAccess {
             if (com.webmall.identity.security.CustomerContexts.of(c).isEmpty() || c.getVerifiedAt() != null || !Instant.now().isBefore(c.getVerificationExpiresAt())
                     || !encoder.matches(password, c.getUser().getPasswordHash())) throw new UnauthenticatedException();
             c.setVerifiedAt(Instant.now());
+            customers.flush();
+            rewards.verified(c.getUser().getId(),c.getId());
             c.setVerificationHash(null);
             c.setVerificationExpiresAt(null);
             return c.getUser().getEmail();

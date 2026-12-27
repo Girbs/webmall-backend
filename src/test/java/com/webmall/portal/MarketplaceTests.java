@@ -461,4 +461,111 @@ class MarketplaceTests extends OrderTestSupport {
         verify(mail,times(2)).orderPlaced(eq("group-shop@example.org"),anyString(),startsWith("CAD "),anyLong());
         assertThat(jdbc.queryForObject(count,Integer.class)).isZero();
     }
+
+    @Test
+    void guestPurchasesBeforeVerificationAndTrackingIsScoped() throws Exception {
+        long product=pricedProduct(OWNER,"UNIT","10");
+        stockIn(OWNER,defaultBranchId(OWNER),product,"3","2");
+        String email=CustomerApiTests.uniqueEmail();
+        String contact="""
+            {"firstName":"Sam","lastName":"Lee","email":"%s","addressLine1":"1 Main",
+             "city":"Toronto","postalCode":"M5H","country":"CA","consent":true}
+            """.formatted(email);
+        String basket="""
+            {"merchant":"%s","addressId":0,"lines":[{"productId":%d,"quantity":1}]}
+            """.formatted(sellerKey(product),product);
+        String data="{\"contact\":"+contact+",\"basket\":"+basket+"}";
+        var result=mvc.perform(post(AUTH+"/guest/quote").secure(true).contentType("application/json").content(data))
+                .andExpect(status().isOk()).andReturn();
+        var q=json.readTree(result.getResponse().getContentAsString());
+        String purchase="""
+            {"key":"%s","contact":%s,"orders":[{"basket":%s,"clientReference":"test","currency":"%s","total":%s}]}
+            """.formatted(java.util.UUID.randomUUID(),contact,basket,q.path("currency").asText(),q.path("total"));
+        call("guest/confirm",purchase,200);
+        call("guest/confirm",purchase,200);
+        var tracking=ArgumentCaptor.forClass(String.class);
+        var activation=ArgumentCaptor.forClass(String.class);
+        verify(mail,timeout(3000)).purchaseLink(eq(email),tracking.capture(),activation.capture());
+        String proof="{\"token\":\""+tracking.getValue()+"\"}";
+        call("guest/track",proof,200);
+        String signup="""
+            {"firstName":"Sam","lastName":"Lee","password":"green bicycle sunrise","token":"%s","acceptTerms":true}
+            """.formatted(activation.getValue());
+        call("guest/activate",signup,200);
+        call("guest/activate",signup,409);
+        call("guest/track",proof,409);
+    }
+
+    @Test
+    void authorizedPromotionIsAppliedOnceAcrossRetries() throws Exception {
+        String code="TEST-"+java.util.UUID.randomUUID().toString().toUpperCase();
+        long product=pricedProduct(OWNER,"UNIT","10");
+        stockIn(OWNER,defaultBranchId(OWNER),product,"3","2");
+        String user=shopper();
+        String basket="""
+            {"merchant":"%s","addressId":%d,"lines":[{"productId":%d,"quantity":1}]}
+            """.formatted(sellerKey(product),addressOf(user),product);
+        String path=AUTH+"/me/orders/";
+        var q=json.readTree(mvc.perform(as(post(path+"quote"),user,basket)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        String rule="""
+            {"id":"%s","kind":"PROMOTION","title":"Test","code":"%s","approvedBy":"test","amount":2,
+             "minimum":0,"currency":"%s","effectiveFrom":"2025-01-01T00:00:00Z","maxUses":1}
+            """.formatted(code,code,q.path("currency").asText());
+        mvc.perform(post(BASE+"/reward-rules").secure(true).contentType("application/json").content(rule))
+                .andExpect(status().isUnauthorized());
+        for(int i=0;i<2;i++) mvc.perform(post(BASE+"/reward-rules").secure(true)
+                .header("Authorization","Bearer integration-fixture-for-tests-only").contentType("application/json").content(rule))
+                .andExpect(status().isOk());
+        String request="""
+            {"orders":[{"basket":%s,"clientReference":"promo","currency":"%s","total":%s}],
+             "codes":["%s"],"approved":{"%s":2}}
+            """.formatted(basket,q.path("currency").asText(),q.path("total"),code,code);
+        for(int i=0;i<2;i++) mvc.perform(as(post(path+"promotions"),user,request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.placed[0].total").value(q.path("total").asDouble()-2));
+        mvc.perform(as(post(path+"promotions"),user,request.replace("promo","second"))).andExpect(status().isConflict());
+    }
+
+    @Test
+    void counterRegistrationCompletesSaleBeforeActivationAndRewardsOnce() throws Exception {
+        long branch=newBranch(OWNER);
+        long product=pricedProduct(OWNER,"UNIT","5");
+        stockIn(OWNER,branch,product,"10","2");
+        var user=jdbc.queryForObject("select id from app_user where email=?",Long.class,OWNER);
+        long before=jdbc.queryForObject("select reward_points_balance from app_user where id=?",Long.class,user);
+        for(String kind:new String[]{"WELCOME","REFERRAL_REWARD","POINTS_CONVERSION"}) {
+            String rule="""
+                {"id":"%s","kind":"%s","title":"Test","approvedBy":"test","amount":2,"points":10,
+                "minimum":0,"currency":"CAD","effectiveFrom":"2025-02-01T00:00:00Z","maxUses":1}
+                """.formatted(kind,kind);
+            mvc.perform(post(BASE+"/reward-rules").secure(true)
+                    .header("Authorization","Bearer integration-fixture-for-tests-only").contentType("application/json").content(rule))
+                    .andExpect(status().isOk());
+        }
+        String email=CustomerApiTests.uniqueEmail();
+        String sale="""
+            {"branchId":%d,"key":"invite","method":"CASH","amount":%s,"currency":"CAD",
+            "buyer":{"email":"%s","name":"Sam Lee","consent":%s},"lines":[{"productId":%d,"quantity":2}]}
+            """;
+        var amount=json.readTree(mvc.perform(as(post(BASE+"/me/orders/quote"),OWNER,
+                "{\"branchId\":"+branch+",\"lines\":[{\"productId\":"+product+",\"quantity\":2}]}"))
+                .andReturn().getResponse().getContentAsString()).path("total");
+        String url=BASE+"/me/orders/checkout";
+        mvc.perform(as(post(url),OWNER,sale.formatted(branch,amount,email,false,product))).andExpect(status().isConflict());
+        for(int i=0;i<2;i++) mvc.perform(as(post(url),OWNER,sale.formatted(branch,amount,email,true,product))).andExpect(status().isOk());
+        assertThat(onHand(OWNER,branch,product)).isEqualByComparingTo("8");
+        var activation=ArgumentCaptor.forClass(String.class);
+        verify(mail,timeout(3000)).purchaseLink(eq(email),isNull(),activation.capture());
+        assertThat(jdbc.queryForObject("select count(*) from app_user where email=?",Integer.class,email)).isZero();
+        call("guest/activate","""
+            {"firstName":"Sam","lastName":"Lee","password":"green bicycle sunrise","token":"%s","acceptTerms":true}
+            """.formatted(activation.getValue()),200);
+        assertThat(jdbc.queryForObject("select reward_points_balance from app_user where id=?",Long.class,user)).isEqualTo(before+10);
+        var key=java.util.UUID.randomUUID();
+        rewards.convert(user,"CAD",key);
+        rewards.convert(user,"CAD",key);
+        assertThat(rewards.wallet(user).balance()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("select count(*) from reward_coupon where source=?",Integer.class,key.toString())).isOne();
+    }
+    @org.springframework.beans.factory.annotation.Autowired com.webmall.rewards.Rewards rewards;
 }

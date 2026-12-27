@@ -46,6 +46,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class ShipmentService {
+    private final com.webmall.rewards.Rewards rewards;
     private final OrderActivity activity;
 
     public record Shipped(ShipmentView shipment, boolean created) {
@@ -60,8 +61,9 @@ public class ShipmentService {
     private final DocumentNumbers numbers;
     private final AccessPolicy accessPolicy;
 
-    public ShipmentService(ShipmentRepository shipments, BranchStockGuard guard, SalesOrderRepository orders, ProductLookup products,
+    public ShipmentService(com.webmall.rewards.Rewards rewards, ShipmentRepository shipments, BranchStockGuard guard, SalesOrderRepository orders, ProductLookup products,
                            DocumentNumbers numbers, AccessPolicy accessPolicy, OrderActivity activity) {
+        this.rewards=rewards;
         this.activity=activity;
         this.shipments = shipments;
         this.guard = guard;
@@ -104,6 +106,7 @@ public class ShipmentService {
             shipment.setStatus(ShipmentStatus.DELIVERED);
             shipment.setDeliveredAt(Instant.now());
             shipments.saveAndFlush(shipment);
+            rewards.qualify(order.getCustomerId());
             if (order.getStage()!=null && order.getStatus()==OrderStatus.SHIPPED &&
                     shipments.findByCompanyIdAndOrderIdOrderByIdAsc(ctx.companyId(),order.getId()).stream()
                             .allMatch(s->s.getStatus()==ShipmentStatus.DELIVERED))

@@ -29,15 +29,23 @@ public final class OrderDtos {
     }
 
     public record QuoteRequest(@NotNull Long branchId, @NotEmpty @Size(max = 200)
-                               List<@NotNull @Valid OrderLineRequest> lines) {
+                               List<@NotNull @Valid OrderLineRequest> lines,
+                               @Size(max=10) List<@NotBlank @Size(max=48) String> codes) {
+        public QuoteRequest(Long branchId,List<OrderLineRequest> lines) { this(branchId,lines,null); }
     }
 
-    public record Quote(String currency, BigDecimal subtotal, BigDecimal tax, BigDecimal total, boolean pricesIncludeTax) {
+    public record Quote(String currency, BigDecimal subtotal, BigDecimal tax, BigDecimal total, boolean pricesIncludeTax,
+                        java.util.Map<String,BigDecimal> discounts) {
+        public Quote(String currency,BigDecimal subtotal,BigDecimal tax,BigDecimal total,boolean pricesIncludeTax) {
+            this(currency,subtotal,tax,total,pricesIncludeTax,java.util.Map.of());
+        }
     }
 
     public record CheckoutRequest(@NotNull Long branchId, @NotBlank @Size(max = 60) String key,
                                   @NotNull PaymentMethod method, @NotNull @DecimalMin("0.01") BigDecimal amount,
                                   @NotNull @Size(min = 3, max = 3) String currency,
+                                  @Size(max=10) List<@NotBlank @Size(max=48) String> codes,
+                                  @Valid com.webmall.identity.service.Acquisition.Buyer buyer,
                                   @NotEmpty @Size(max = 200) List<@NotNull @Valid OrderLineRequest> lines) {
     }
 
@@ -83,6 +91,10 @@ public final class OrderDtos {
                                     BigDecimal taxTotal, BigDecimal total, ShippingAddress shipTo, String notes,
                                     Instant placedAt, Instant cancelledAt, List<CustomerOrderLineView> lines,
                                     Long version, Progress progress) {
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public BigDecimal platformContribution() {
+            return (pricesIncludeTax ? subtotal : subtotal.add(taxTotal)).subtract(total).max(BigDecimal.ZERO);
+        }
     }
 
     public record CustomerInfo(Long id, String fullName, String email, String phone) {
@@ -98,5 +110,9 @@ public final class OrderDtos {
                             String currency, boolean pricesIncludeTax, BigDecimal taxRate, BigDecimal subtotal,
                             BigDecimal taxTotal, BigDecimal total, ShippingAddress shipTo, String notes,
                             Instant placedAt, Instant cancelledAt, List<OrderLineView> lines, Long version, Progress progress) {
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public BigDecimal platformContribution() {
+            return (pricesIncludeTax ? subtotal : subtotal.add(taxTotal)).subtract(total).max(BigDecimal.ZERO);
+        }
     }
 }

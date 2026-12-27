@@ -33,6 +33,7 @@ public class SalesOrder extends AuditableEntity {
     private Long branchId;
     @Column(name = "customer_id", updatable = false)
     private Long customerId;
+    @Column(updatable=false) private Long agentId;
 
     @Column(nullable = false, length = 30, updatable = false)
     private String reference;

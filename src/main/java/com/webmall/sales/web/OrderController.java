@@ -33,6 +33,24 @@ public class OrderController {
         this.orders = orders;
     }
 
+    public record Search(@jakarta.validation.constraints.NotNull Long branchId,
+                         @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=254) String contact) {}
+
+    @GetMapping("/acquisition")
+    public List<com.webmall.identity.service.Acquisition.AcquisitionRow> performance() {
+        return checkout.performance();
+    }
+
+    @PostMapping("/resend")
+    public void resend(@Valid @RequestBody Search request) {
+        checkout.resend(request.branchId(),request.contact());
+    }
+
+    @PostMapping("/lookup")
+    public com.webmall.identity.service.Acquisition.Match lookup(@Valid @RequestBody Search request) {
+        return checkout.lookup(request.branchId(),request.contact());
+    }
+
     @PostMapping("/quote")
     public Quote quote(@Valid @RequestBody QuoteRequest request) {
         return checkout.quote(request);

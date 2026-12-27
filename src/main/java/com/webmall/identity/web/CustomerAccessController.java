@@ -25,7 +25,7 @@ public class CustomerAccessController {
     public record Signup(@NotBlank @Size(max=75) String firstName, @NotBlank @Size(max=75) String lastName,
                          @NotBlank @Email @Size(max=254) @Pattern(regexp=".+@[^@]+\\.[^@.]+", message="Enter a complete email address") String email,
                          @NotBlank @Size(min=8,max=256) String password,
-                         @AssertTrue boolean acceptTerms) {}
+                         @Size(max=36) String referral, @AssertTrue boolean acceptTerms) {}
     public record EmailRequest(@NotBlank @Email @Size(max=254) String email) {}
     public record Credentials(@NotBlank @Email @Size(max=254) String email, @NotBlank @Size(max=256) String password) {}
     public record Link(@NotNull @Pattern(regexp="[A-Za-z0-9_-]{43}") String token,
@@ -49,7 +49,7 @@ public class CustomerAccessController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public void register(@Valid @RequestBody Signup data) {
-        access.register(data.email().toLowerCase(Locale.ROOT), data.firstName().trim(), data.lastName().trim(), data.password());
+        access.register(data.email().toLowerCase(Locale.ROOT), data.firstName().trim(), data.lastName().trim(), data.password(),data.referral());
     }
 
     @PostMapping("/resend")

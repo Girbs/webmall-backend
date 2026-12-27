@@ -1,6 +1,8 @@
 package com.webmall.sales.service;
 
 import com.webmall.catalog.domain.Product;
+import com.webmall.sales.web.GuestCheckoutController.*;
+import com.webmall.identity.service.Acquisition;
 import com.webmall.catalog.service.ProductLookup;
 import com.webmall.branch.api.BranchLookup;
 import com.webmall.company.api.CompanyLookup;
@@ -42,6 +44,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class CustomerOrderService {
+    private final Acquisition acquisition;
     private final OrderActivity activity;
 
     public record Placed(CustomerOrderView order, boolean created) {
@@ -57,10 +60,11 @@ public class CustomerOrderService {
     private final OrderAssembly assembly;
     private final CustomerAccessPolicy accessPolicy;
 
-    public CustomerOrderService(SalesOrderRepository orders, OrderCanceller canceller, ProductLookup products,
+    public CustomerOrderService(Acquisition acquisition, SalesOrderRepository orders, OrderCanceller canceller, ProductLookup products,
                                 CompanyLookup companies, CustomerLookup customerLookup, BranchLookup branchLookup,
                                 OrderAssembly assembly,
                                 CustomerAccessPolicy accessPolicy, SellerOrderMail notifications, OrderActivity activity) {
+        this.acquisition=acquisition;
         this.activity=activity;
         this.notifications = notifications;
         this.orders = orders;
@@ -99,10 +103,10 @@ public class CustomerOrderService {
      */
     @Transactional
     public Placed place(PlaceOrderRequest request) {
-        return place(request,null,null);
+        return place(request,null,null,java.math.BigDecimal.ZERO);
     }
 
-    private Placed place(PlaceOrderRequest request,String group,Long pickup) {
+    private Placed place(PlaceOrderRequest request,String group,Long pickup,java.math.BigDecimal discount) {
         CustomerContext ctx = accessPolicy.require(Permission.ORDER_PLACE);
         customerLookup.lockForOrdering(ctx.customerId());
         String clientReference = request.clientReference() == null || request.clientReference().isBlank()
@@ -127,6 +131,12 @@ public class CustomerOrderService {
         }
 
         SalesOrder order = prepare(request,ctx,clientReference,false,pickup);
+        if(discount.compareTo(order.getTotal())>0) throw new BusinessRuleException("Check updated prices.");
+        order.setTotal(order.getTotal().subtract(discount));
+        return persist(order,group);
+    }
+
+    private Placed persist(SalesOrder order,String group) {
         if(group!=null) {
             order.setGroupReference(group);
             order.setStage("PENDING");
@@ -139,17 +149,22 @@ public class CustomerOrderService {
     }
 
     private SalesOrder prepare(PlaceOrderRequest request, CustomerContext ctx, String clientReference, boolean preview,Long pickup) {
+        return prepare(request,preview ? null : ctx.customerId(),clientReference,pickup,
+                customerLookup.activeAddress(ctx.customerId(),request.addressId()));
+    }
+
+    private SalesOrder prepare(PlaceOrderRequest request, Long customerId, String clientReference, Long pickup, AddressSnapshot address) {
         CompanyView company = companies.getView(request.companyId());
         if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline()) {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
-        AddressSnapshot address = customerLookup.activeAddress(ctx.customerId(), request.addressId());
+
         // A quote includes the delivery address, but never allocates an order number or writes stock.
         var location=pickup==null?null:activity.locations(company.id()).stream()
                 .filter(p->p.branchId()==pickup).findFirst()
                 .orElseThrow(()->new BusinessRuleException("This pickup location is unavailable."));
         var order=assembly.prepare(company, pickup==null ? branchLookup.activeBranchIdsDefaultFirst(company.id()) : List.of(pickup),
-                request.lines(), preview ? null : ctx.customerId(),
+                request.lines(), customerId,
                 address, request.notes(), clientReference);
         if(location!=null) order.setPickupLocation(location.location());
         return order;
@@ -173,8 +188,12 @@ public class CustomerOrderService {
     }
 
     private CustomerOrderView confirm(Confirmation confirmation,String group) {
-        var result = place(request(confirmation.basket(), confirmation.clientReference()),group,confirmation.basket().pickupBranch()).order();
-        if (!result.currency().equals(confirmation.currency()) || result.total().compareTo(confirmation.total()) != 0) {
+        return discounted(confirmation,group,java.math.BigDecimal.ZERO);
+    }
+
+    CustomerOrderView discounted(Confirmation confirmation,String group,java.math.BigDecimal discount) {
+        var result = place(request(confirmation.basket(), confirmation.clientReference()),group,confirmation.basket().pickupBranch(),discount).order();
+        if (!result.currency().equals(confirmation.currency()) || result.total().add(discount).compareTo(confirmation.total()) != 0) {
             throw new BusinessRuleException("Prices have changed. Review the updated order before placing it.");
         }
         return result;
@@ -204,6 +223,56 @@ public class CustomerOrderService {
         if (placed.stream().map(o->o.progress().groupReference()).distinct().count()!=1)
             throw new BusinessRuleException("These orders belong to different checkouts.");
         return placed;
+    }
+
+    public List<OrderActivity.Pickup> pickupLocations(String merchant) {
+        return activity.locations(companies.storefrontId(merchant));
+    }
+
+    private AddressSnapshot snapshot(Contact c) {
+        return new AddressSnapshot(null,c.name(),c.phone(),c.addressLine1(),c.addressLine2(),c.city(),c.region(),c.postalCode(),c.country());
+    }
+
+    @Transactional
+    public Quote guestQuote(Preview data) {
+        var o=prepare(request(data.basket(),null),null,null,data.basket().pickupBranch(),snapshot(data.contact()));
+        return new Quote(o.getCurrency(),o.getSubtotal(),o.getTaxTotal(),o.getTotal(),o.isPricesIncludeTax());
+    }
+
+    @Transactional
+    public void guestConfirm(Purchase purchase) {
+        var c=purchase.contact();
+        var buyer=guestBuyer(c,purchase.key(),purchase.orders(),true);
+        if(buyer==null) return;
+        var sellers=new java.util.TreeMap<Long,Confirmation>();
+        for(var entry:purchase.orders()) {
+            if(sellers.put(companies.storefrontId(entry.basket().merchant()),entry)!=null)
+                throw new BusinessRuleException("Duplicate seller.");
+        }
+        String group=java.util.UUID.randomUUID().toString();
+        for(var entry:sellers.values()) guestPlace(entry,group,buyer,c,java.math.BigDecimal.ZERO);
+    }
+
+    Long guestBuyer(Contact contact,String key,List<Confirmation> orders,boolean confirm) {
+        if(!confirm) return null;
+        String fingerprint=key+"|"+contact+"|"+orders;
+        if(acquisition.repeated(fingerprint)) return null;
+        return acquisition.create(new Acquisition.Buyer(contact.email(),contact.name(),contact.consent(),
+                contact.referral(),null),null,null,fingerprint).getId();
+    }
+
+    CustomerOrderView guestPlace(Confirmation entry,String group,long buyer,Contact contact,java.math.BigDecimal discount) {
+        var basket=entry.basket();
+        var o=prepare(request(basket,entry.clientReference()),buyer,entry.clientReference(),basket.pickupBranch(),snapshot(contact));
+        if(!o.getCurrency().equals(entry.currency()) || o.getTotal().compareTo(entry.total())!=0)
+            throw new BusinessRuleException("Prices changed. Review your bag.");
+        o.setTotal(o.getTotal().subtract(discount));
+        return persist(o,group).order();
+    }
+
+    @Transactional(readOnly=true)
+    public List<CustomerOrderView> track(String token) {
+        return views(orders.findByCustomerIdOrderByIdDesc(acquisition.track(token).getId()));
     }
 
     private CustomerOrderView view(SalesOrder order) {

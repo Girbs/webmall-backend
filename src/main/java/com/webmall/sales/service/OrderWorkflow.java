@@ -99,7 +99,7 @@ public class OrderWorkflow {
                 OrderActivity.checkTime(order);
                 order.setExpectedReady(action.expectedReady());
                 activity.transition(order,"CONFIRMED",null);
-                activity.deadline(order,payments.receivedFor(id).signum()==0?activity.payment:null);
+                activity.deadline(order,order.getTotal().signum()>0 && payments.receivedFor(id).signum()==0?activity.payment:null);
             }
             case "DECLINE" -> {
                 check(stage.equals("PENDING"),stale);

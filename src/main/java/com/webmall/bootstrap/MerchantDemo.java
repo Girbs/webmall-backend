@@ -135,7 +135,7 @@ public class MerchantDemo implements ApplicationRunner {
                 var lines = List.of(new OrderLineRequest(catalog.get(i), valueOf(2)));
                 var quote = checkout.quote(new QuoteRequest(store, lines));
                 checkout.checkout(new CheckoutRequest(store, "counter-" + i, PaymentMethod.CASH,
-                        quote.total(), quote.currency(), lines));
+                        quote.total(), quote.currency(), null, null, lines));
             }
             moveAndCount(warehouse, store, catalog);
         } finally {

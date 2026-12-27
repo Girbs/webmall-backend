@@ -24,6 +24,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class CheckoutService {
+    private final com.webmall.identity.service.Acquisition acquisition;
+    private final com.webmall.rewards.Rewards rewards;
     private final AccessPolicy access;
     private final CompanyLookup companies;
     private final BranchLookup branches;
@@ -43,6 +45,20 @@ public class CheckoutService {
         return companyId;
     }
 
+    public com.webmall.identity.service.Acquisition.Match lookup(Long branch,String contact) {
+        authorize(branch);
+        return acquisition.lookup(contact,access.requireBranchPermission(Permission.ORDER_MANAGE,branch));
+    }
+
+    public void resend(long branch, String email) {
+        authorize(branch);
+        acquisition.resend(branch,email,access.requireBranchPermission(Permission.ORDER_MANAGE,branch));
+    }
+
+    public java.util.List<com.webmall.identity.service.Acquisition.AcquisitionRow> performance() {
+        return acquisition.performance(com.webmall.shared.security.CompanyContextHolder.require());
+    }
+
     private SalesOrder prepare(Long companyId, QuoteRequest request) {
         Long branch = request.branchId();
         var company = companies.getView(companyId);
@@ -53,11 +69,21 @@ public class CheckoutService {
         return assembly.prepare(company, List.of(branch), request.lines(), null, null, null, null);
     }
 
+    private java.util.Map<String,java.math.BigDecimal> discounts(SalesOrder order,List<String> codes) {
+        if(codes==null || codes.isEmpty()) return java.util.Map.of();
+        var applied=rewards.price(-1L,codes,order.getCurrency(),order.getTotal(),"IN_STORE");
+        applied.values().forEach(amount->order.setTotal(order.getTotal().subtract(amount)));
+        if(order.getTotal().compareTo(new java.math.BigDecimal("0.01"))<0)
+            throw new BusinessRuleException("This register requires a positive payment. Remove a coupon.");
+        return applied;
+    }
+
     @Transactional
     public Quote quote(QuoteRequest request) {
         var order = prepare(authorize(request.branchId()), request);
+        var applied=discounts(order,request.codes());
         return new Quote(order.getCurrency(), order.getSubtotal(), order.getTaxTotal(), order.getTotal(),
-                order.isPricesIncludeTax());
+                order.isPricesIncludeTax(),applied);
     }
 
     @Transactional
@@ -68,12 +94,17 @@ public class CheckoutService {
         var previous = orders.findByCompanyIdAndBranchIdAndCheckoutKey(companyId, branch, key);
         if (previous.isPresent()) return views.get(previous.get().getId());
         var order = prepare(companyId, new QuoteRequest(branch, request.lines()));
+        var applied=discounts(order,request.codes());
         if (!order.getCurrency().equals(request.currency()) || order.getTotal().compareTo(request.amount()) != 0) {
             throw new BusinessRuleException("Payment must match the full order total including tax. Check prices and currency.");
         }
         assembly.assignReference(order);
         order.setCheckoutKey(key);
+        var ctx=access.requireBranchPermission(Permission.ORDER_MANAGE,branch);
+        order.setAgentId(ctx.userId());
+        order.setCustomerId(acquisition.counter(request.buyer(),ctx,branch));
         Long id = orders.saveAndFlush(order).getId();
+        applied.forEach((code,amount)->rewards.redeem(code,id,amount));
         payments.record(id, new RecordPaymentRequest(request.method(), order.getTotal(), null, key));
         var shipment = shipments.ship(id, new ShipRequest(key, null, null, "In-store handover", null));
         shipments.deliver(shipment.shipment().id());

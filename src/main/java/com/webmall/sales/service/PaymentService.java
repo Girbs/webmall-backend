@@ -36,6 +36,7 @@ import java.util.TreeMap;
  */
 @Service
 public class PaymentService {
+    private final com.webmall.rewards.Rewards rewards;
     private final OrderActivity activity;
 
     public record Recorded(PaymentView payment, boolean created) {
@@ -48,8 +49,9 @@ public class PaymentService {
     private final DocumentNumbers numbers;
     private final AccessPolicy accessPolicy;
 
-    public PaymentService(PaymentRepository payments, SalesOrderRepository orders, DocumentNumbers numbers,
+    public PaymentService(com.webmall.rewards.Rewards rewards, PaymentRepository payments, SalesOrderRepository orders, DocumentNumbers numbers,
                           AccessPolicy accessPolicy, OrderActivity activity) {
+        this.rewards=rewards;
         this.activity=activity;
         this.payments = payments;
         this.orders = orders;
@@ -150,7 +152,9 @@ public class PaymentService {
             activity.deadline(order,null);
             activity.record(order,"PAYMENT_RECEIVED",null,true,false);
         }
-        return new Recorded(toView(payments.saveAndFlush(payment)), true);
+        payments.saveAndFlush(payment);
+        rewards.qualify(order.getCustomerId());
+        return new Recorded(toView(payment), true);
     }
 
     /** Voiding twice is harmless. A voided payment stays for history and counts for nothing. */
@@ -164,6 +168,7 @@ public class PaymentService {
             var order=orders.findForUpdateOfCompany(payment.getOrderId(),ctx.companyId()).orElseThrow();
             payment.setStatus(PaymentStatus.VOIDED);
             payment.setVoidedAt(Instant.now());
+            rewards.reverse(order.getId());
             payments.saveAndFlush(payment);
             if(order.getStage()!=null) {
                 if(order.getStatus()==OrderStatus.PLACED && payments.receivedFor(order.getId()).signum()==0)

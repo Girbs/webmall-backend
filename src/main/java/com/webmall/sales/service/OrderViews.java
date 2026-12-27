@@ -30,7 +30,7 @@ final class OrderViews {
     }
 
     static ShippingAddress address(SalesOrder o) {
-        if (o.getCustomerAddressId() == null) return null;
+        if (o.getShipRecipient() == null) return null;
         return new ShippingAddress(o.getShipRecipient(), o.getShipPhone(), o.getShipLine1(), o.getShipLine2(),
                 o.getShipCity(), o.getShipRegion(), o.getShipPostalCode(), o.getShipCountry());
     }
@@ -63,6 +63,7 @@ final class OrderViews {
                     l.getLineTotal());
         }).toList();
         CustomerInfo info = customer == null ? null
+                : o.getCheckoutKey()!=null ? new CustomerInfo(customer.id(),customer.fullName().substring(0,1)+"•••",null,null)
                 : new CustomerInfo(customer.id(), customer.fullName(), customer.email(), customer.phone());
         return new OrderView(o.getId(), o.getReference(), o.getBranchId(), info, o.getStatus(), o.getCurrency(),
                 o.isPricesIncludeTax(), o.getTaxRate(), o.getSubtotal(), o.getTaxTotal(), o.getTotal(), address(o),

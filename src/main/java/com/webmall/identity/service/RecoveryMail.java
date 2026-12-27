@@ -85,6 +85,15 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                 "Your password was changed and previous sessions ended. If this was not you, contact Webmall support immediately.");
     }
 
+    public void purchaseLink(String email, String tracking, String activation) {
+        if (!customerEnabled()) throw new IllegalStateException("Customer email unavailable");
+        String text = tracking == null ? "" : "Your order was placed. View your order and track progress for 30 days:\n"
+                + marketplace + "/purchase#track=" + tracking + "\n\n";
+        if (activation != null) text += "Create your Webmall account within 24 hours:\n"
+                + marketplace + "/purchase#activate=" + activation + "\n";
+        send(email, tracking == null ? "Activate your Webmall account" : "Webmall order confirmation", text);
+    }
+
     public void customerLink(String email, String token, boolean verification) {
         if (!customerEnabled()) throw new IllegalStateException("Customer email unavailable");
         String action = verification ? "Verify your email" : "Reset your password";

@@ -11,6 +11,8 @@ import java.util.Optional;
 
 public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
+    Optional<Customer> findByGuestKey(String hash);
+    Optional<Customer> findByTrackingHash(String hash);
     Optional<Customer> findByVerificationHash(String hash);
 
     Optional<Customer> findByUserEmailIgnoreCase(String email);

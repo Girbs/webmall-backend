@@ -49,10 +49,14 @@ public class OrderJobs {
                    case when m.seller then c.email else u.email end as email,m.attempts
             from order_activity_mail m join order_activity a on a.id=m.activity_id
             join sales_order o on o.id=a.order_id join company c on c.id=o.company_id
-            join customer b on b.id=o.customer_id join app_user u on u.id=b.user_id
+            join customer b on b.id=o.customer_id left join app_user u on u.id=b.user_id
             where m.due_at<=current_timestamp order by m.due_at,a.id limit 40
             """).query(Notice.class).list();
         for(var n:pending) {
+            if(n.email()==null && !n.seller()) {
+                db.sql("delete from order_activity_mail where activity_id=? and seller=false").param(n.id()).update();
+                continue;
+            }
             var next=Instant.now().plusSeconds(60L<<Math.min(6,n.attempts()));
             if(db.sql("update order_activity_mail set due_at=?,attempts=attempts+1 where activity_id=? and seller=? and attempts=? and due_at<=current_timestamp")
                     .params(Timestamp.from(next),n.id(),n.seller(),n.attempts()).update()!=1) continue;

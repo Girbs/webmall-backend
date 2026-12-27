@@ -21,7 +21,7 @@ public final class CustomerContexts {
 
     /** The context of an ACTIVE customer; empty when the customer, the person or the permission set is inactive. */
     public static Optional<CustomerContext> of(Customer customer) {
-        if (!customer.isActive() || customer.getUser().getStatus() != RecordStatus.ACTIVE
+        if (customer.getUser() == null || !customer.isActive() || customer.getUser().getStatus() != RecordStatus.ACTIVE
                 || customer.getPermissionSet().getStatus() != RecordStatus.ACTIVE) {
             return Optional.empty();
         }

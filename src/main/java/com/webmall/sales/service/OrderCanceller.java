@@ -20,13 +20,15 @@ import java.time.Instant;
  */
 @Component
 class OrderCanceller {
+    private final com.webmall.rewards.Rewards rewards;
     private final OrderActivity activity;
 
     private final BranchStockGuard guard;
     private final SalesOrderRepository orders;
     private final PaymentRepository payments;
 
-    OrderCanceller(BranchStockGuard guard, SalesOrderRepository orders, PaymentRepository payments, OrderActivity activity) {
+    OrderCanceller(com.webmall.rewards.Rewards rewards, BranchStockGuard guard, SalesOrderRepository orders, PaymentRepository payments, OrderActivity activity) {
+        this.rewards=rewards;
         this.activity=activity;
         this.guard = guard;
         this.orders = orders;
@@ -56,6 +58,7 @@ class OrderCanceller {
         }
         order.setStatus(OrderStatus.CANCELLED);
         order.setCancelledAt(Instant.now());
+        rewards.release(order.getId());
         return orders.saveAndFlush(order);
     }
 }

@@ -21,14 +21,23 @@ import java.util.List;
 @RequestMapping("/webmall/api/v1/customers/me/orders")
 public class CustomerOrderController {
 
+    private final com.webmall.sales.service.PromotionCheckout promotions;
     private final CustomerOrderService orders;
+
+    @PostMapping("/promotions")
+    public com.webmall.sales.service.PromotionCheckout.Result promotions(
+            @Valid @RequestBody com.webmall.sales.service.PromotionCheckout.Request request) {
+        return promotions.review(request);
+    }
+
 
     private final OrderWorkflow workflow;
     private final OrderActivity activity;
 
-    public CustomerOrderController(CustomerOrderService orders, OrderWorkflow workflow, OrderActivity activity) {
+    public CustomerOrderController(com.webmall.sales.service.PromotionCheckout promotions, CustomerOrderService orders, OrderWorkflow workflow, OrderActivity activity) {
         this.workflow=workflow;
         this.activity=activity;
+        this.promotions=promotions;
         this.orders = orders;
     }
 

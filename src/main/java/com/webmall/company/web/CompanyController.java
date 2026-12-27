@@ -13,11 +13,23 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/webmall/api/v1/merchants")
 public class CompanyController {
+    private final com.webmall.rewards.Rewards rewards;
 
     private final CompanyService service;
 
-    public CompanyController(CompanyService service) {
+    public CompanyController(com.webmall.rewards.Rewards rewards, CompanyService service) {
+        this.rewards=rewards;
         this.service = service;
+    }
+
+    @PostMapping("/reward-report")
+    public com.webmall.rewards.Rewards.Report rewardReport() {
+        return rewards.report();
+    }
+
+    @PostMapping("/reward-rules")
+    public void publish(@Valid @RequestBody com.webmall.rewards.Rewards.Rule rule) {
+        rewards.publish(rule);
     }
 
     @PostMapping

@@ -46,7 +46,9 @@ public class CustomerLookupService implements CustomerLookup {
             return Map.of();
         }
         return customers.findAllById(customerIds).stream()
-                .collect(Collectors.toMap(Customer::getId, c -> new CustomerSummary(c.getId(),
+                .collect(Collectors.toMap(Customer::getId, c -> c.getContactName() != null
+                        ? new CustomerSummary(c.getId(), c.getContactName(), null, null)
+                        : new CustomerSummary(c.getId(),
                         c.getUser().getFullName(), c.getUser().getEmail(), c.getUser().getPhone())));
     }
 
