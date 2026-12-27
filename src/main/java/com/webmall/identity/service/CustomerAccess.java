@@ -91,7 +91,7 @@ public class CustomerAccess {
                 profile.setConsentAt(Instant.now());
                 return profile;
             });
-            if (!userId.equals(c.getUser().getId()) || !c.isActive() || c.getVerifiedAt()!=null)
+            if (userId != c.getUser().getId() || !c.isActive() || c.getVerifiedAt()!=null)
                 throw new BusinessRuleException("Check your existing marketplace profile.");
             issue(c,token);
             customers.save(c);
