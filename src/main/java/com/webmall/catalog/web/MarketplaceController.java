@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.util.List;
+import com.webmall.catalog.service.ProductImages;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 import static com.webmall.company.api.CompanyLookup.ONLINE_SELLER;
 import static com.webmall.company.api.CompanyLookup.SELLER_KEY;
@@ -18,11 +20,22 @@ import static com.webmall.company.api.CompanyLookup.SELLER_KEY;
 public class MarketplaceController {
     private final JdbcClient db;
 
-    public MarketplaceController(JdbcClient db) { this.db = db; }
+    private final ProductImages images;
+    public MarketplaceController(JdbcClient db, ProductImages images) { this.db = db; this.images = images; }
 
     public record Listing(long id, String name, String imageUrl, String description, String unit,
                           BigDecimal price, String currency, String merchant, String slug, String category,
-                          BigDecimal available) {}
+                          BigDecimal available) {
+        Listing primary(String url) {
+            return url == null ? this : new Listing(id,name,url,description,unit,price,currency,merchant,slug,category,available);
+        }
+    }
+    public record Details(@JsonUnwrapped Listing listing, List<String> imageUrls) {}
+
+    private List<Listing> withImages(List<Listing> rows) {
+        var urls = images.primaryUrls(rows.stream().map(Listing::id).toList());
+        return rows.stream().map(row -> row.primary(urls.get(row.id()))).toList();
+    }
     public record Page(List<Listing> items, boolean more) {}
     public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city) {}
 
@@ -140,13 +153,15 @@ public class MarketplaceController {
 
     @GetMapping("/items")
     public List<Listing> items(@RequestParam @Size(min=1,max=100) List<Long> ids) {
-        return db.sql(PRODUCTS + " and p.id in (:ids)").param("ids", ids).query(Listing.class).list();
+        return withImages(db.sql(PRODUCTS + " and p.id in (:ids)").param("ids", ids).query(Listing.class).list());
     }
 
     @GetMapping("/products/{id}")
-    public Listing product(@PathVariable long id) {
-        return db.sql(PRODUCTS + " and p.id=?").param(id).query(Listing.class).optional()
+    public Details product(@PathVariable long id) {
+        var item = db.sql(PRODUCTS + " and p.id=?").param(id).query(Listing.class).optional()
                 .orElseThrow(() -> new NotFoundException("Product", id));
+        var urls = images.gallery(id).stream().map(ProductImages.Photo::url).toList();
+        return new Details(urls.isEmpty() ? item : item.primary(urls.get(0)), urls);
     }
 
     @GetMapping("/products")
@@ -191,6 +206,6 @@ public class MarketplaceController {
         if (min != null) query.param("min", min);
         if (max != null) query.param("max", max);
         var rows = query.query(Listing.class).list();
-        return new Page(rows.subList(0, Math.min(size, rows.size())), rows.size()>size);
+        return new Page(withImages(rows.subList(0, Math.min(size, rows.size()))), rows.size()>size);
     }
 }

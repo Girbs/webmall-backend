@@ -9,6 +9,8 @@ import com.webmall.catalog.service.ProductCategoryService;
 import com.webmall.catalog.service.ProductService;
 import com.webmall.catalog.service.SupplierService;
 import jakarta.validation.Valid;
+import com.webmall.catalog.service.ProductImages;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,7 +25,36 @@ public class CatalogController {
     private final SupplierService suppliers;
     private final ProductCategoryService categories;
 
-    public CatalogController(ProductService products, SupplierService suppliers, ProductCategoryService categories) {
+    private final ProductImages images;
+
+    @GetMapping("/products/{id}/images")
+    public List<ProductImages.Photo> images(@PathVariable long id) {
+        return images.list(id);
+    }
+
+    @PostMapping("/products/{id}/images/authorize")
+    public ProductImages.Grant authorize(@PathVariable long id, @RequestBody ProductImages.Request request) {
+        return images.authorize(id,request);
+    }
+
+    @PostMapping(value="/products/{id}/images/{grant}", consumes={"image/jpeg","image/png","image/webp"})
+    public List<ProductImages.Photo> upload(@PathVariable long id, @PathVariable UUID grant,
+            jakarta.servlet.http.HttpServletRequest request) throws java.io.IOException {
+        return images.upload(id,grant,request.getContentType(),request.getInputStream());
+    }
+
+    @PutMapping("/products/{id}/images")
+    public List<ProductImages.Photo> order(@PathVariable long id, @RequestBody List<String> ids) {
+        return images.update(id,ids,null);
+    }
+
+    @DeleteMapping("/products/{id}/images/{imageId}")
+    public List<ProductImages.Photo> remove(@PathVariable long id, @PathVariable UUID imageId) {
+        return images.update(id,null,imageId.toString());
+    }
+
+    public CatalogController(ProductImages images, ProductService products, SupplierService suppliers, ProductCategoryService categories) {
+        this.images = images;
         this.products = products;
         this.suppliers = suppliers;
         this.categories = categories;

@@ -1,0 +1,186 @@
+package com.webmall.catalog.service;
+
+import com.webmall.shared.exception.BusinessRuleException;
+import com.webmall.shared.exception.NotFoundException;
+import com.webmall.shared.media.ImageProcessor;
+import com.webmall.shared.media.MediaStorage;
+import com.webmall.shared.security.*;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.io.InputStream;
+import java.time.OffsetDateTime;
+import java.util.*;
+
+@Service
+public class ProductImages {
+    private static final org.slf4j.Logger log = LoggerFactory.getLogger(ProductImages.class);
+    private final JdbcClient db;
+    private final AccessPolicy access;
+    private final MediaStorage storage;
+    private final ImageProcessor processor;
+    private final TransactionTemplate tx;
+
+    public ProductImages(JdbcClient db, AccessPolicy access, MediaStorage storage,
+                         ImageProcessor processor, TransactionTemplate tx) {
+        this.db=db;
+        this.access=access;
+        this.storage=storage;
+        this.processor=processor;
+        this.tx=tx;
+    }
+
+    public record Request(String contentType, int size, UUID replaceId) {}
+    public record Grant(String id) {}
+    public record Photo(String id, String url, int width, int height) {}
+    private record Pending(String objectKey, String sourceType, int sourceSize, String replaceId) {}
+
+    private CompanyContext check(long product, boolean edit) {
+        var ctx = access.requirePermission(edit ? Permission.PRODUCT_MANAGE : Permission.PRODUCT_VIEW);
+        db.sql("select id from product where id=? and company_id=?" + (edit ? " for update" : ""))
+                .params(product,ctx.companyId()).query(Long.class).optional()
+                .orElseThrow(() -> new NotFoundException("Product",product));
+        return ctx;
+    }
+
+    private List<String> ids(long product) {
+        return new ArrayList<>(db.sql("select id from product_image where product_id=? and sort_order is not null order by sort_order")
+                .param(product).query(String.class).list());
+    }
+
+    public List<Photo> list(long product) {
+        check(product,false);
+        return gallery(product);
+    }
+
+    // MarketplaceController calls these only with products returned by its eligibility query.
+    public List<Photo> gallery(long product) {
+        if (!storage.enabled()) return List.of();
+        return db.sql("select id,object_key,width,height from product_image where product_id=? and sort_order is not null order by sort_order")
+                .param(product).query((rs,i) -> new Photo(rs.getString(1),storage.url(rs.getString(2)),
+                        rs.getInt(3),rs.getInt(4))).list();
+    }
+
+    public Map<Long,String> primaryUrls(List<Long> products) {
+        if (products.isEmpty() || !storage.enabled()) return Map.of();
+        return db.sql("select product_id,object_key from product_image where product_id in (:ids) and sort_order=0")
+                .param("ids",products).query((rs,i) -> Map.entry(rs.getLong(1),storage.url(rs.getString(2))))
+                .list().stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,Map.Entry::getValue));
+    }
+
+    private void validateTarget(List<String> current, String replace) {
+        if (replace != null && !current.contains(replace)) throw changed();
+        if (replace == null && current.size() >= 8) throw new BusinessRuleException("A product can have up to eight images.");
+    }
+
+    @Transactional
+    public Grant authorize(long product, Request request) {
+        var ctx = check(product,true);
+        processor.validate(request.contentType(),request.size());
+        if (!storage.enabled()) throw new BusinessRuleException("Image uploads have not been enabled.");
+        String replace = Objects.toString(request.replaceId(),null);
+        validateTarget(ids(product),replace);
+        if (db.sql("select count(*) from product_image where product_id=? and expires_at>current_timestamp")
+                .param(product).query(Integer.class).single() >= 8)
+            throw new BusinessRuleException("Too many pending uploads. Retry in five minutes.");
+        String id = UUID.randomUUID().toString();
+        String key = "products/"+ctx.companyId()+"/"+product+"/"+id+".jpg";
+        db.sql("""
+            insert into product_image(id,product_id,requested_by,object_key,source_type,source_size,replace_id,expires_at)
+            values (?,?,?,?,?,?,?,?)
+            """).params(id,product,ctx.userId(),key,request.contentType(),request.size(),replace,
+                    OffsetDateTime.now().plusMinutes(5)).update();
+        return new Grant(id);
+    }
+
+    private Pending pending(long product, String grant, CompanyContext ctx, boolean lock) {
+        return db.sql("""
+            select object_key,source_type,source_size,replace_id from product_image
+            where product_id=? and id=? and requested_by=? and size_bytes is null and expires_at>current_timestamp
+            """ + (lock ? " for update" : "")).params(product,grant,ctx.userId()).query(Pending.class)
+                .optional().orElseThrow(() -> new BusinessRuleException("Upload expired or unavailable. Choose the file again."));
+    }
+
+    public List<Photo> upload(long product, UUID grant, String type, InputStream stream) {
+        String id = grant.toString();
+        var ctx = access.requirePermission(Permission.PRODUCT_MANAGE);
+        check(product,false);
+        var request = pending(product,id,ctx,false);
+        if (!request.sourceType().equals(type)) throw changed();
+        var image = processor.process(stream,type,request.sourceSize());
+        // Read and decode outside the lock. Recheck the grant under lock before writing to S3.
+        var result = tx.execute(status -> {
+            var locked = check(product,true);
+            var target = pending(product,id,locked,true);
+            var current = ids(product);
+            validateTarget(current,target.replaceId());
+            int index = current.size();
+            if (target.replaceId()!=null) {
+                index = current.indexOf(target.replaceId());
+                retire(product,target.replaceId());
+            }
+            try {
+                storage.put(target.objectKey(),image.bytes(),"image/jpeg");
+            } catch (RuntimeException failure) {
+                log.warn("Product image upload failed product={} actor={}",product,ctx.userId());
+                throw failure;
+            }
+            db.sql("update product_image set sort_order=?,expires_at=null,width=?,height=?,size_bytes=? where product_id=? and id=?")
+                    .params(index,image.width(),image.height(),image.bytes().length,product,id).update();
+            return gallery(product);
+        });
+        log.info("Product image stored product={} actor={} replacement={}",product,ctx.userId(),request.replaceId()!=null);
+        return result;
+    }
+
+    private BusinessRuleException changed() {
+        return new BusinessRuleException("Image selection changed. Refresh and try again.");
+    }
+
+    private void retire(long product, String id) {
+        db.sql("update product_image set sort_order=null,expires_at=current_timestamp where product_id=? and id=?")
+                .params(product,id).update();
+    }
+
+    @Transactional
+    public List<Photo> update(long product, List<String> order, String remove) {
+        var ctx = check(product,true);
+        if (!storage.enabled()) throw new BusinessRuleException("Image management is disabled.");
+        var current = ids(product);
+        if (remove != null) {
+            if (!current.remove(remove)) throw changed();
+            retire(product,remove);
+            order = current;
+        }
+        if (order == null || order.size()!=current.size() || !order.containsAll(current)) throw changed();
+        for (int i=0;i<order.size();i++)
+            db.sql("update product_image set sort_order=? where product_id=? and id=?").params(i,product,order.get(i)).update();
+        log.info("Product gallery updated product={} actor={} removal={}",product,ctx.userId(),remove!=null);
+        return gallery(product);
+    }
+
+    // Expired grants cover abandoned requests and S3 writes followed by a database rollback.
+    @Scheduled(fixedDelay=300000)
+    public void cleanup() {
+        if (!storage.enabled()) return;
+        var cutoff = OffsetDateTime.now().minusMinutes(1);
+        var expired = db.sql("select id from product_image where expires_at<? order by expires_at limit 50")
+                .param(cutoff).query(String.class).list();
+        for (var id : expired) {
+            try {
+                tx.executeWithoutResult(status -> db.sql("select object_key from product_image where id=? and expires_at<? for update")
+                        .params(id,cutoff).query(String.class).optional().ifPresent(key -> {
+                            storage.remove(key);
+                            db.sql("delete from product_image where id=?").param(id).update();
+                        }));
+            } catch (RuntimeException failure) {
+                log.warn("Product image cleanup deferred");
+                break;
+            }
+        }
+    }
+}
