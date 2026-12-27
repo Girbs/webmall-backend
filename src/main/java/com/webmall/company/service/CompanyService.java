@@ -66,6 +66,18 @@ public class CompanyService implements CompanyLookup {
         ownerAccess.revoke(account, contact, version);
     }
 
+    // Serialize address allocation across PostgreSQL replicas until the company write commits.
+    private void lockAddresses() {
+        db.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            if ("PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())) {
+                try (var statement = connection.createStatement()) {
+                    statement.execute("select pg_advisory_xact_lock(hashtext('webmall.storefront_slug'))");
+                }
+            }
+            return null;
+        });
+    }
+
     private CompanyRegistrationView create(RegisterCompanyRequest request, String ownerEmail, String account, String contact) {
         Company company = new Company();
         company.setLegalName(request.legalName().trim());
@@ -83,6 +95,8 @@ public class CompanyService implements CompanyLookup {
         company.setSellsOnline(request.sellsOnline());
         company.setSellsInStore(request.sellsInStore());
         company.setOffersServices(request.offersServices());
+        lockAddresses();
+        company.setStorefrontSlug(StorefrontAddress.allocate(company.getDisplayName(), companies::existsByStorefrontSlug));
         Company saved = companies.save(company);
 
         events.publishEvent(new CompanyRegisteredEvent(saved.getId(), saved.getDisplayName(),
@@ -118,11 +132,15 @@ public class CompanyService implements CompanyLookup {
             throw new BusinessRuleException("The business profile was changed by someone else. Reload and retry.");
         }
         String slug = blankToNull(request.storefrontSlug());
-        if (slug != null && companies.existsByStorefrontSlugAndIdNot(slug, company.getId())) {
-            throw new BusinessRuleException("The storefront address '" + slug + "' is already taken");
-        }
-        if (request.storefrontPublished() && slug == null) {
-            throw new BusinessRuleException("Set a storefront address before publishing the storefront");
+        if (slug == null) slug = company.getStorefrontSlug();
+        if (!slug.equals(company.getStorefrontSlug())) {
+            if (StorefrontAddress.reserved(slug)) {
+                throw new BusinessRuleException("This storefront address is reserved. Choose another address.");
+            }
+            lockAddresses();
+            if (companies.existsByStorefrontSlug(slug)) {
+                throw new BusinessRuleException("The storefront address '" + slug + "' is already taken");
+            }
         }
         applySettings(company, request, slug);
         if (request.bannerImage() != null) {

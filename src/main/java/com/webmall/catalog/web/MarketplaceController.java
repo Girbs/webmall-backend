@@ -83,9 +83,9 @@ public class MarketplaceController {
         String filters = """
                  and (:q='' or position(lower(:q) in lower(c.display_name)) > 0
                    or position(lower(:q) in lower(c.business_category)) > 0
+                   or position(lower(:q) in lower(c.storefront_slug)) > 0
                    or (c.storefront_published and (
-                       position(lower(:q) in lower(c.storefront_slug)) > 0
-                       or position(lower(:q) in lower(c.tagline)) > 0
+                       position(lower(:q) in lower(c.tagline)) > 0
                        or position(lower(:q) in lower(c.slogan)) > 0
                        or position(lower(:q) in lower(c.description)) > 0))
                    or exists (select 1 from branch where company_id=c.id and

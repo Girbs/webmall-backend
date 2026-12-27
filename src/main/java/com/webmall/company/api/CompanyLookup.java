@@ -6,11 +6,9 @@ package com.webmall.company.api;
  */
 public interface CompanyLookup {
 
-    // A custom slug and branding belong to the published storefront. Online listings
-    // also need a stable seller route before the merchant has published a custom page.
+    // Publication controls branding, not the address of an eligible online seller.
     String ONLINE_SELLER = "c.status='ACTIVE' and c.sells_online";
-    String SELLER_KEY = "(case when c.storefront_published and c.storefront_slug is not null "
-            + "then c.storefront_slug else concat('~',c.id) end)";
+    String SELLER_KEY = "c.storefront_slug";
 
     Long storefrontId(String slug);
 

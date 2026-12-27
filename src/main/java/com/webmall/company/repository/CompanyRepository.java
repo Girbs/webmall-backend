@@ -26,5 +26,5 @@ public interface CompanyRepository extends JpaRepository<Company, Long> {
             """, nativeQuery = true)
     SetupProgress setupProgress(@org.springframework.data.repository.query.Param("companyId") Long companyId);
 
-    boolean existsByStorefrontSlugAndIdNot(String storefrontSlug, Long id);
+    boolean existsByStorefrontSlug(String storefrontSlug);
 }

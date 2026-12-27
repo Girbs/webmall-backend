@@ -161,7 +161,7 @@ class CommunityTests extends OrderTestSupport {
                 {"email":"social@partner.test","password":"test only passphrase for onboarding"}"""))
                 .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
         var fan=join("storefan");
-        String slug="~"+jdbc.queryForObject("select id from company where display_name='Community Shop'",Long.class);
+        String slug="community-shop";
         String follow=json.writeValueAsString(java.util.Map.of("slug",slug,"follow",true));
         send(fan,"stores",follow,200);
         send(fan,"stores",follow,200);
