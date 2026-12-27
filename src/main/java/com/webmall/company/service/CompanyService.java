@@ -17,6 +17,9 @@ import com.webmall.shared.security.Permission;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.webmall.shared.media.MediaStorage;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -30,13 +33,15 @@ import static com.webmall.company.service.CompanyMapper.toView;
 public class CompanyService implements CompanyLookup {
 
     private final JdbcTemplate db;
+    private final MediaStorage storage;
     private final CompanyRepository companies;
     private final AccessPolicy accessPolicy;
     private final ApplicationEventPublisher events;
     private final OwnerAccessProvider ownerAccess;
 
     public CompanyService(CompanyRepository companies, AccessPolicy accessPolicy,
-                           ApplicationEventPublisher events, OwnerAccessProvider ownerAccess, JdbcTemplate db) {
+                           ApplicationEventPublisher events, OwnerAccessProvider ownerAccess, JdbcTemplate db, MediaStorage storage) {
+        this.storage = storage;
         this.db = db;
         this.companies = companies;
         this.accessPolicy = accessPolicy;
@@ -143,15 +148,9 @@ public class CompanyService implements CompanyLookup {
             }
         }
         applySettings(company, request, slug);
-        if (request.bannerImage() != null) {
-            db.update("delete from company_banner where company_id=?", company.getId());
-            company.setBannerKey(null);
-            if (!request.bannerImage().isEmpty()) {
-                byte[] image = StorefrontBanner.decode(request.bannerImage());
-                db.update("insert into company_banner(company_id, photo) values (?,?)", company.getId(), image);
-                company.setBannerKey(java.util.UUID.randomUUID().toString());
-            }
-        }
+        company.setBannerKey(replace(company.getId(), company.getBannerKey(), request.bannerImage(), false));
+        company.setLogoKey(replace(company.getId(), company.getLogoKey(), request.logoImage(), true));
+        if (request.logoImage() != null) company.setLogoUrl(null);
         company.setProfileReviewed(true);
         return toView(companies.saveAndFlush(company));
     }
@@ -163,11 +162,30 @@ public class CompanyService implements CompanyLookup {
     }
 
     @Transactional(readOnly = true)
-    public String banner() {
-        var ctx = accessPolicy.requirePermission(Permission.COMPANY_VIEW);
-        return db.query("select photo from company_banner where company_id=?", (rs, i) ->
-                java.util.Base64.getEncoder().encodeToString(rs.getBytes(1)), ctx.companyId())
-                .stream().findFirst().orElse("");
+    public java.util.Map<String,String> banner() {
+        var company = load(accessPolicy.requirePermission(Permission.COMPANY_VIEW).companyId());
+        return java.util.Map.of("image", company.getBannerKey() == null ? "" : storage.url(company.getBannerKey()),
+                "logo", company.getLogoKey() == null ? "" : storage.url(company.getLogoKey()));
+    }
+
+    private String replace(long company, String old, String data, boolean logo) {
+        if (data == null) return old;
+        if (!storage.enabled()) throw new BusinessRuleException("Company image storage is unavailable.");
+        byte[] bytes = data.isEmpty() ? null : StorefrontBanner.decode(data, logo);
+        String next = bytes == null ? null : StorefrontBanner.key(company, logo, java.util.UUID.randomUUID());
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCompletion(int status) {
+                String retired = status == STATUS_COMMITTED ? old : status == STATUS_ROLLED_BACK ? next : null;
+                if (retired == null) return;
+                try {
+                    storage.remove(retired);
+                } catch (RuntimeException failure) {
+                    org.slf4j.LoggerFactory.getLogger(CompanyService.class).warn("Branding cleanup needed for {}", retired);
+                }
+            }
+        });
+        if (bytes != null) storage.put(next, bytes, logo ? "image/png" : "image/jpeg");
+        return next;
     }
 
     private Company load(Long id) {

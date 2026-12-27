@@ -123,7 +123,7 @@ public class MerchantDemo implements ApplicationRunner {
             companies.updateCurrent(new UpdateCompanyRequest(c.legalName(), c.displayName(), c.businessCategory(),
                     c.registrationNumber(), c.taxId(), c.email(), c.phone(), null, c.currency(), c.timezone(),
                     false, valueOf(5), true, true, false, "algo-leaders-demo", true,
-                    "Pantry staples and specialty drinks", c.slogan(), "Local demonstration store", null, null, "#fc7618", c.version()));
+                    "Pantry staples and specialty drinks", c.slogan(), "Local demonstration store", null, null, null, "#fc7618", c.version()));
             var main = branches.list().get(0);
             branches.update(main.id(), branch(main.code(), main.name(), main.type(), "12 Market Street", main.version()));
             Long store = branches.create(branch("DT01", "Downtown Market", BranchType.RETAIL_STORE, "82 Park Avenue", null)).id();

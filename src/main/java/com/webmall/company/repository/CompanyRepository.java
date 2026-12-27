@@ -12,12 +12,16 @@ public interface CompanyRepository extends JpaRepository<Company, Long> {
 
     interface SetupProgress {
         boolean getProfile();
+        boolean getLogo();
+        boolean getBanner();
         boolean getCatalog();
         boolean getReception();
     }
 
     @org.springframework.data.jpa.repository.Query(value = """
             select c.profile_reviewed as profile,
+                   (c.logo_key is not null or coalesce(trim(c.logo_url),'') <> '') as logo,
+                   (c.banner_key is not null) as banner,
                    exists (select 1 from product p where p.company_id = c.id and p.status = 'ACTIVE'
                            and p.unit is not null) as catalog,
                    exists (select 1 from reception r where r.company_id = c.id and r.source_type = 'PURCHASE'

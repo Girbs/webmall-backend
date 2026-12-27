@@ -3,6 +3,8 @@ package com.webmall.catalog.web;
 import com.webmall.shared.exception.NotFoundException;
 import com.webmall.catalog.repository.MarketplaceStock;
 import jakarta.validation.constraints.*;
+import com.webmall.shared.media.MediaStorage;
+import com.webmall.company.service.StorefrontBanner;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,7 +26,8 @@ public class MarketplaceController {
 
     private final ProductImages images;
     private final VariantCatalog variants;
-    public MarketplaceController(JdbcClient db, ProductImages images, VariantCatalog variants) { this.variants=variants; this.db = db; this.images = images; }
+    private final MediaStorage storage;
+    public MarketplaceController(MediaStorage storage, JdbcClient db, ProductImages images, VariantCatalog variants) { this.storage = storage; this.variants=variants; this.db = db; this.images = images; }
 
     public record Listing(long id, String name, String imageUrl, String description, String unit,
                           BigDecimal price, String currency, String merchant, String slug, String category,
@@ -71,7 +74,8 @@ public class MarketplaceController {
              as slug,c.display_name as merchant,c.country,c.business_category,
              case when c.storefront_published then c.brand_color end as brand_color,
              case when c.storefront_published then c.banner_key end as banner_key,
-             case when c.storefront_published then c.logo_url end as logo_url,
+             case when c.storefront_published then case when c.logo_key is not null then c.logo_key
+                  when c.logo_url like 'https://%' then c.logo_url end end as logo_url,
              case when c.storefront_published then c.tagline end as tagline,
              case when c.storefront_published then c.slogan end as slogan,
              case when c.storefront_published then c.description end as description,
@@ -101,7 +105,7 @@ public class MarketplaceController {
                 + RETAIL + " and trim(city)=:city))";
         var params = java.util.Map.of("q", q.trim(), "city", city, "category", category);
         var rows = db.sql(SELLERS + filters + " order by case when lower(c.display_name)=lower(:q) then 0 when position(lower(:q) in lower(c.display_name)) > 0 then 1 else 2 end,c.display_name,c.id limit :limit offset :offset")
-                .params(params).param("limit",size).param("offset",page*size).query(Seller.class).list();
+                .params(params).param("limit",size).param("offset",page*size).query(Seller.class).list().stream().map(this::branding).toList();
         long total = db.sql("select count(*) from company c where " + ONLINE_SELLER + filters)
                 .params(params).query(Long.class).single();
         var cities = db.sql("select distinct trim(city) from branch where " + RETAIL
@@ -110,21 +114,29 @@ public class MarketplaceController {
         return new Directory(rows, (long)(page+1)*size < total, total, cities);
     }
 
-    @GetMapping(value="/sellers/{slug}/banner/{key}", produces="image/jpeg")
-    public org.springframework.http.ResponseEntity<byte[]> banner(@PathVariable @Size(max=80) String slug,
-                                                                 @PathVariable @Size(max=36) String key) {
-        byte[] photo = db.sql("select b.photo from company_banner b join company c on b.company_id=c.id where "
-                + ONLINE_SELLER + " and c.storefront_published and c.banner_key=:key and " + SELLER_KEY + "=:slug")
-                .param("key",key).param("slug",slug).query((rs,i) -> rs.getBytes(1)).optional()
+    private Seller branding(Seller s) {
+        String logo = s.logoUrl();
+        if (logo != null && logo.startsWith("merchants/")) logo = storage.url(logo);
+        return new Seller(s.slug(), s.merchant(), logo, s.tagline(), s.slogan(), s.description(), s.website(),
+                s.country(), s.cities(), s.businessCategory(), s.brandColor(), StorefrontBanner.identifier(s.bannerKey()));
+    }
+
+    @GetMapping("/sellers/{slug}/banner/{key}")
+    public org.springframework.http.ResponseEntity<Void> banner(@PathVariable @Size(max=80) String slug,
+                                                               @PathVariable @Size(max=36) String key) {
+        String path = db.sql("select c.banner_key from company c where " + ONLINE_SELLER
+                + " and c.storefront_published and c.banner_key is not null and " + SELLER_KEY + "=:slug")
+                .param("slug",slug).query(String.class).optional()
+                .filter(value -> key.equals(StorefrontBanner.identifier(value)))
                 .orElseThrow(() -> new NotFoundException("Banner", slug));
-        return org.springframework.http.ResponseEntity.ok().header("Cache-Control","no-cache")
-                .header("X-Content-Type-Options","nosniff").body(photo);
+        return org.springframework.http.ResponseEntity.status(302).header("Cache-Control","private, no-store")
+                .location(java.net.URI.create(storage.url(path))).build();
     }
 
     @GetMapping("/sellers/{slug}")
     public Seller seller(@PathVariable @Size(max=80) String slug) {
         return db.sql(SELLERS + " and " + SELLER_KEY + "=:slug").param("slug",slug)
-                .query(Seller.class).optional().orElseThrow(() -> new NotFoundException("Seller",slug));
+                .query(Seller.class).optional().map(this::branding).orElseThrow(() -> new NotFoundException("Seller",slug));
     }
 
     @org.springframework.beans.factory.annotation.Value("${WEBMALL_MARKETPLACE_ORIGIN:}")

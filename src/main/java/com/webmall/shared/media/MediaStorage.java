@@ -70,6 +70,15 @@ public class MediaStorage {
         }
     }
 
+    public void verify(String key, byte[] expected) {
+        try {
+            byte[] stored = s3.getObjectAsBytes(b -> b.bucket(bucket).key(key)).asByteArray();
+            if (!java.util.Arrays.equals(stored, expected)) throw unavailable();
+        } catch (RuntimeException failure) {
+            throw unavailable();
+        }
+    }
+
     public void remove(String key) {
         try {
             s3.deleteObject(b -> b.bucket(bucket).key(key));

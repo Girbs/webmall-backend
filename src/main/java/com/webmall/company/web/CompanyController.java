@@ -59,7 +59,7 @@ public class CompanyController {
 
     @GetMapping("/me/banner")
     public java.util.Map<String,String> banner() {
-        return java.util.Map.of("image", service.banner());
+        return service.banner();
     }
 
     @GetMapping("/me/setup")

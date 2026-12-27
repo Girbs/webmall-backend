@@ -24,3 +24,11 @@ Marketplace products and items retain imageUrl. Product details also return imag
 - Confirm a second company cannot read, authorize or delete those images. Confirm the marketplace detail endpoint returns 404 while the product is ineligible. Test invalid content and a file over the limit.
 - Check a signed preview loads, direct S3 and unsigned CDN requests fail, and an expired link fails. Use a test seller and existing publication rules to check guest and signed-in cards, search, detail gallery, bag and eligible order photos.
 - Remove a test photo explicitly and check that cleanup removes its object. Confirm an interrupted replacement leaves the previous photo active. Disable the feature to stop serving managed photos without deleting rows. Keep V37 in place.
+
+## Company branding rollout
+
+Before V41/V42, back up PostgreSQL and confirm the same signed viewer restrictions and private origin cover `merchants/*`. The backend needs GetObject, PutObject and DeleteObject on `merchants/*/branding/*`. Use the existing media variables. Pause profile writes and retire old backend instances during this upgrade. Allow startup time for one upload and readback per existing banner.
+
+V41 adds company.logo_key and widens banner_key. The Spring Boot Flyway V42 migration copies legacy JPEGs, verifies each object byte for byte, updates the relative keys and drops company_banner in one PostgreSQL transaction. A failure rolls back the database changes. Restore storage access and retry with the same bucket. S3 writes survive rollback and retries reuse the same destinations. Deploy the Merchant Portal together with the backend because the preview endpoint now returns signed URLs. Rolling back to pre-V42 code requires restoring the database backup.
+
+In Business settings, save a transparent logo and wide banner. Verify the setup checklist, directory and published storefront in a fresh session. Replace each image and confirm the new URL. Removing the banner should restore the default photo. Legacy HTTPS logos remain until replaced or removed. Monitor "Branding cleanup needed" warnings and verify unreferenced objects before cleanup.

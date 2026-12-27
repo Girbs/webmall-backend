@@ -80,7 +80,9 @@ public class Company extends AuditableEntity {
     private String description;
     @Column(length = 500)
     private String logoUrl;
-    @Column(length = 36)
+    @Column(length = 200)
+    private String logoKey;
+    @Column(length = 200)
     private String bannerKey;
     @Column(length = 7)
     private String brandColor;

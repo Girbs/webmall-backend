@@ -15,7 +15,7 @@ final class CompanyMapper {
                 m.getWebsite(), m.getCountry(), m.getCurrency(), m.getTimezone(), m.isPricesIncludeTax(),
                 m.getDefaultTaxRate(), m.isSellsOnline(), m.isSellsInStore(), m.isOffersServices(),
                 m.getStorefrontSlug(), m.isStorefrontPublished(), m.getTagline(), m.getSlogan(), m.getDescription(),
-                m.getLogoUrl(), m.getBannerKey(), m.getBrandColor(), m.getStatus(), m.getCreatedAt(), m.getUpdatedAt(),
+                m.getLogoUrl(), StorefrontBanner.identifier(m.getBannerKey()), m.getLogoKey() != null, m.getBrandColor(), m.getStatus(), m.getCreatedAt(), m.getUpdatedAt(),
                 m.getVersion());
     }
 

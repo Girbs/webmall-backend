@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Session, onboarding, business profile and tenant isolation. */
 class CompanyApiTests extends PortalApiTestSupport {
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.webmall.shared.media.MediaStorage storage;
 
     private static final String REGISTRATION = """
             {"legalName":"%s","displayName":"%s","merchantType":"INDIVIDUAL","businessCategory":"RETAIL",
@@ -103,6 +105,9 @@ class CompanyApiTests extends PortalApiTestSupport {
 
     @Test
     void staleVersionOnProfileUpdateIsRejected() throws Exception {
+        org.mockito.Mockito.when(storage.enabled()).thenReturn(true);
+        org.mockito.Mockito.when(storage.url(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(call -> "https://cdn.example/" + call.getArgument(0));
         JsonNode company = fetch("/me", OWNER);
         String body = """
                 {"legalName":"Maple Trading Inc.","displayName":"Maple Trading","businessCategory":"RETAIL",
@@ -112,6 +117,9 @@ class CompanyApiTests extends PortalApiTestSupport {
         var bytes = new java.io.ByteArrayOutputStream();
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(64,32,1),"jpeg",bytes);
         body = body.replace("{", "{\"bannerImage\":\"" + java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()) + "\",");
+        bytes.reset();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(32,32,2),"png",bytes);
+        body = body.replace("{", "{\"logoImage\":\"" + java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()) + "\",");
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong() + 99)))
                 .andExpect(status().isConflict());
         mvc.perform(as(put(BASE + "/me"), OWNER, body.formatted(company.get("version").asLong())))
@@ -121,17 +129,21 @@ class CompanyApiTests extends PortalApiTestSupport {
         mvc.perform(get(BASE + "/me").header("X-Mock-User", OWNER))
                 .andExpect(jsonPath("$.slogan").value("Fresh every day"));
         var saved = fetch("/me",OWNER);
+        assertThat(fetch("/me/setup", OWNER).path("logo").asBoolean()).isTrue();
+        assertThat(fetch("/me/setup", OWNER).path("banner").asBoolean()).isTrue();
+        assertThat(fetch("/me/banner", OWNER).path("logo").asText()).contains("/branding/logo/");
         String key = saved.get("bannerKey").asText();
         String url = "/webmall/api/v1/marketplace/sellers/maple/banner/" + key;
-        mvc.perform(get(url)).andExpect(status().isOk());
+        mvc.perform(get(url)).andExpect(status().isFound());
         mvc.perform(get(url.substring(0, url.length()-1) + "x")).andExpect(status().isNotFound());
         assertThat(fetch("/me/banner", OWNER).get("image").asText()).isNotBlank();
         assertThat(fetch("/me/banner", SOLO).get("image").asText()).isEmpty();
         var clear = (com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(body.formatted(saved.get("version").asLong()));
         clear.put("bannerImage","invalid");
         mvc.perform(as(put(BASE + "/me"),OWNER,clear.toString())).andExpect(status().isConflict());
-        mvc.perform(get(url)).andExpect(status().isOk());
+        mvc.perform(get(url)).andExpect(status().isFound());
         clear.put("bannerImage","");
+        clear.put("logoImage","");
         mvc.perform(as(put(BASE + "/me"),OWNER,clear.toString())).andExpect(status().isOk());
         mvc.perform(get(url)).andExpect(status().isNotFound());
         assertThat(fetch("/me/setup", OWNER).get("profile").asBoolean()).isTrue();
