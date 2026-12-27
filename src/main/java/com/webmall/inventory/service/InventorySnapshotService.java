@@ -77,11 +77,12 @@ public class InventorySnapshotService {
         if (branch != null) access.requireBranchPermission(Permission.STOCK_COUNT_VIEW, branch);
         // A mutable catalog price is evidence of the historical price only until the next edit.
         return em.createQuery("""
-                select s.id, s.branchId, s.takenAt, s.createdBy, count(distinct l.productId), count(l.id),
+                select s.id, s.branchId, s.takenAt, s.createdBy, count(distinct v.productId), count(l.id),
                        coalesce(sum(l.quantity * l.unitCost), 0),
-                       case when count(l.id) = count(p.id) then coalesce(sum(l.quantity * p.salePrice), 0) else null end
+                       case when count(l.id) = count(p.id) then coalesce(sum(l.quantity * coalesce(v.price,p.salePrice)), 0) else null end
                 from InventorySnapshot s left join s.lines l
-                left join Product p on p.id = l.productId and p.companyId = s.companyId and p.updatedAt <= s.takenAt
+                left join ProductVariant v on v.id=l.productId
+                left join Product p on p.id = v.productId and p.companyId = s.companyId and p.updatedAt <= s.takenAt
                 where s.companyId = :company and (:all = true or s.branchId in :ids)
                 group by s.id, s.branchId, s.takenAt, s.createdBy order by s.id desc
                 """, SnapshotSummary.class).setParameter("company", ctx.companyId())
@@ -105,7 +106,7 @@ public class InventorySnapshotService {
         var views = lines.stream().map(line -> {
             var lot = sources.get(line.getReceptionLineId());
             var product = catalog.get(line.getProductId());
-            boolean unchanged = !product.getUpdatedAt().isAfter(snapshot.getTakenAt());
+            boolean unchanged = !product.getCatalogUpdatedAt().isAfter(snapshot.getTakenAt());
             var price = unchanged ? product.getSalePrice() : null;
             var physical = line.getQuantity();
             var held = reserved.getOrDefault(lot.getId(), BigDecimal.ZERO);

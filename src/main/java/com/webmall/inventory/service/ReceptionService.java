@@ -137,8 +137,10 @@ public class ReceptionService {
         if (branchLookup.activeBranchIds(reception.getCompanyId(), Set.of(reception.getBranchId())).isEmpty()) {
             throw new BusinessRuleException("The branch is inactive");
         }
+        var posting = products.byIds(reception.getCompanyId(),reception.getLines().stream().map(ReceptionLine::getProductId).toList());
         for (ReceptionLine line : reception.getLines()) {
-            Product product = products.require(reception.getCompanyId(), line.getProductId());
+            Product product = posting.get(line.getProductId());
+            if ("SERIAL".equals(product.getTracking())) line.setSerialKey(line.getLotCode().toUpperCase(java.util.Locale.ROOT));
             if (!product.isActive()) {
                 throw new BusinessRuleException("Product " + product.getSku() + " is inactive");
             }
@@ -200,8 +202,16 @@ public class ReceptionService {
 
     private void replaceLines(Reception reception, List<ReceptionLineRequest> requested) {
         reception.getLines().clear();
+        var catalog = products.receiving(reception.getCompanyId(),requested.stream().map(ReceptionLineRequest::productId).toList());
+        var serials = new java.util.HashSet<String>();
         for (ReceptionLineRequest r : requested) {
-            Product product = products.require(reception.getCompanyId(), r.productId());
+            Product product = catalog.get(r.productId());
+            if (product==null) throw new NotFoundException("Product",r.productId());
+            if (!"NONE".equals(product.getTracking()) && (r.lotCode()==null || r.lotCode().isBlank()))
+                throw new BusinessRuleException("Enter the lot or serial number for "+product.getSku());
+            if ("SERIAL".equals(product.getTracking()) && (r.quantity().compareTo(BigDecimal.ONE)!=0
+                    || !serials.add(r.lotCode().trim().toUpperCase(java.util.Locale.ROOT))))
+                throw new BusinessRuleException("Enter each unique serial number on its own line with quantity one.");
             if (!product.isActive()) {
                 throw new BusinessRuleException("Product " + product.getSku() + " is inactive");
             }
@@ -235,7 +245,7 @@ public class ReceptionService {
             var projection = SaleAmounts.of(quantity.multiply(p.getSalePrice()), company);
             return new ReceptionLineView(l.getId(), l.getProductId(), l.getSupplierId(), quantity, l.getUnitCost(),
                     l.getLotCode(), l.getExpiryDate(), p.getSku(), p.getName(), p.getUnit().name(), p.getSalePrice(),
-                    projection.net(), projection.tax(), projection.net().subtract(quantity.multiply(l.getUnitCost())));
+                    projection.net(), projection.tax(), projection.net().subtract(quantity.multiply(l.getUnitCost())),p.getParentId());
         }).toList();
         BigDecimal cost = lines.stream().map(l -> l.quantity().multiply(l.unitCost())).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal net = lines.stream().map(ReceptionLineView::expectedRevenue).reduce(BigDecimal.ZERO, BigDecimal::add);

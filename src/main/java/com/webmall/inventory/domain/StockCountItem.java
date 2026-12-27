@@ -31,7 +31,7 @@ public class StockCountItem extends AuditableEntity {
     private Long companyId;
     @Column(name = "branch_id", nullable = false, updatable = false)
     private Long branchId;
-    @Column(name = "product_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", nullable = false, updatable = false)
     private Long productId;
 
     @Column(name = "system_quantity", nullable = false, precision = 19, scale = 4, updatable = false)

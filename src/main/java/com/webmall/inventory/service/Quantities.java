@@ -20,7 +20,7 @@ public final class Quantities {
         if (scaled.signum() <= 0) {
             throw new BusinessRuleException("The quantity of " + product.getSku() + " must be greater than zero");
         }
-        if (product.getUnit().isCountable() && scaled.stripTrailingZeros().scale() > 0) {
+        if ((product.getUnit().isCountable() || "SERIAL".equals(product.getTracking())) && scaled.stripTrailingZeros().scale() > 0) {
             throw new BusinessRuleException(product.getSku() + " is counted in whole units: the quantity cannot have decimals");
         }
         return scaled;
@@ -36,7 +36,7 @@ public final class Quantities {
         if (scaled.signum() < 0) {
             throw new BusinessRuleException("The counted quantity of " + product.getSku() + " cannot be negative");
         }
-        if (product.getUnit().isCountable() && scaled.stripTrailingZeros().scale() > 0) {
+        if ((product.getUnit().isCountable() || "SERIAL".equals(product.getTracking())) && scaled.stripTrailingZeros().scale() > 0) {
             throw new BusinessRuleException(product.getSku() + " is counted in whole units: the quantity cannot have decimals");
         }
         return scaled;

@@ -31,7 +31,7 @@ public class OrderLine extends AuditableEntity {
     private Long companyId;
     @Column(name = "branch_id", nullable = false, updatable = false)
     private Long branchId;
-    @Column(name = "product_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", nullable = false, updatable = false)
     private Long productId;
     @Column(name = "stock_id", nullable = false, updatable = false)
     private Long stockId;

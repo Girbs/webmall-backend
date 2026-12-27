@@ -111,6 +111,8 @@ public class StockAdjustmentService {
             if (difference.signum() < 0) {
                 takeOut(adjustment, count, item, product, difference.negate(), snapshotLines);
             } else if (difference.signum() > 0) {
+                if (!"NONE".equals(product.getTracking()))
+                    throw new BusinessRuleException("Receive tracked surplus with its lot or serial number on a separate reception.");
                 BigDecimal cost = surplusCost(item, product, snapshotLines);
                 surplusItems.add(newItem(adjustment, count, item, AdjustmentKind.SURPLUS, difference, cost));
                 newLots.add(new GeneratedReceptions.NewLot(item.getProductId(), null, difference, cost, null, null));

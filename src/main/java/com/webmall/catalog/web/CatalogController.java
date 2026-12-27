@@ -10,6 +10,7 @@ import com.webmall.catalog.service.ProductService;
 import com.webmall.catalog.service.SupplierService;
 import jakarta.validation.Valid;
 import com.webmall.catalog.service.ProductImages;
+import com.webmall.catalog.service.VariantCatalog;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -53,7 +54,30 @@ public class CatalogController {
         return images.update(id,null,imageId.toString());
     }
 
-    public CatalogController(ProductImages images, ProductService products, SupplierService suppliers, ProductCategoryService categories) {
+    private final VariantCatalog variants;
+
+    @GetMapping("/product-options")
+    public List<ProductView> options() { return products.options(); }
+
+    @GetMapping("/product-attributes")
+    public List<VariantCatalog.Value> dictionary() { return variants.dictionary(); }
+
+    @GetMapping("/products/{id}/configurations")
+    public VariantCatalog.Setup configurations(@PathVariable long id) { return variants.get(id); }
+
+    @PutMapping("/products/{id}/configurations")
+    public VariantCatalog.Setup save(@PathVariable long id,@RequestBody VariantCatalog.Setup setup) {
+        return variants.save(id,setup);
+    }
+
+    @PutMapping("/products/{id}/images/{imageId}/scope")
+    public List<ProductImages.Photo> scope(@PathVariable long id,@PathVariable UUID imageId,
+                                          @RequestBody ProductImages.Scope scope) {
+        return images.scope(id,imageId,scope);
+    }
+
+    public CatalogController(VariantCatalog variants, ProductImages images, ProductService products, SupplierService suppliers, ProductCategoryService categories) {
+        this.variants = variants;
         this.images = images;
         this.products = products;
         this.suppliers = suppliers;

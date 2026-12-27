@@ -7,7 +7,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
-import java.util.List;
+import java.util.*;
+import com.webmall.catalog.service.VariantCatalog;
+import com.webmall.catalog.service.VariantCatalog.Spec;
 import com.webmall.catalog.service.ProductImages;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
@@ -21,16 +23,20 @@ public class MarketplaceController {
     private final JdbcClient db;
 
     private final ProductImages images;
-    public MarketplaceController(JdbcClient db, ProductImages images) { this.db = db; this.images = images; }
+    private final VariantCatalog variants;
+    public MarketplaceController(JdbcClient db, ProductImages images, VariantCatalog variants) { this.variants=variants; this.db = db; this.images = images; }
 
     public record Listing(long id, String name, String imageUrl, String description, String unit,
                           BigDecimal price, String currency, String merchant, String slug, String category,
-                          BigDecimal available) {
+                          BigDecimal available, boolean varied, long parentId) {
         Listing primary(String url) {
-            return url == null ? this : new Listing(id,name,url,description,unit,price,currency,merchant,slug,category,available);
+            return url == null ? this : new Listing(id,name,url,description,unit,price,currency,merchant,slug,category,available,varied,parentId);
         }
     }
-    public record Details(@JsonUnwrapped Listing listing, List<String> imageUrls) {}
+    public record Configuration(long id,Map<String,String> attributes,BigDecimal price,BigDecimal available,
+                                List<String> imageUrls,List<Spec> specs) {}
+    public record Details(@JsonUnwrapped Listing listing,List<String> imageUrls,List<Configuration> variants,List<Spec> specs) {}
+    private record Position(long id,BigDecimal price,BigDecimal available) {}
 
     private List<Listing> withImages(List<Listing> rows) {
         var urls = images.primaryUrls(rows.stream().map(Listing::id).toList());
@@ -49,10 +55,10 @@ public class MarketplaceController {
             ) stock on stock.product_id=p.id and stock.company_id=c.id
             """;
     private static final String ELIGIBLE = " where " + ONLINE_SELLER
-            + " and p.status='ACTIVE' and p.online and p.sale_price>0 and stock.available>0 ";
+            + " and p.status='ACTIVE' and p.online and stock.price>0 and stock.available>0 ";
     private static final String CATALOG = CATALOG_FROM + ELIGIBLE;
     private static final String PRODUCTS = """
-            select p.id,p.name,p.image_url,p.description,p.unit,p.sale_price as price,c.currency,
+            select p.id,p.id as parent_id,p.varied,p.name,p.image_url,p.description,p.unit,stock.price as price,c.currency,
                    c.display_name as merchant,k.name as category,stock.available,
             """ + SELLER_KEY + " as slug " + CATALOG;
 
@@ -153,15 +159,53 @@ public class MarketplaceController {
 
     @GetMapping("/items")
     public List<Listing> items(@RequestParam @Size(min=1,max=100) List<Long> ids) {
-        return withImages(db.sql(PRODUCTS + " and p.id in (:ids)").param("ids", ids).query(Listing.class).list());
+        var rows = new ArrayList<>(withImages(db.sql(PRODUCTS + " and p.id in (:ids)").param("ids", ids).query(Listing.class).list()));
+        if (ids.stream().anyMatch(id -> id>=1000000000000L)) {
+            String sql = """
+                select opt.id,p.id as parent_id,false as varied,concat(p.name,' · ',opt.label) as name,
+                       p.image_url,p.description,p.unit,stock.price,c.currency,c.display_name as merchant,
+                       k.name as category,stock.available,
+                """ + SELLER_KEY + """
+                 as slug from product p join company c on c.id=p.company_id
+                 join product_variant opt on opt.product_id=p.id
+                 left join product_category k on k.id=p.category_id and k.status='ACTIVE'
+                 join (
+                """ + MarketplaceStock.BY_VARIANT + " and v.id in (:ids) " + MarketplaceStock.VARIANT_GROUP
+                    + ") stock on stock.variant_id=opt.id and stock.company_id=c.id " + ELIGIBLE + " and opt.id<>p.id";
+            var options=db.sql(sql).param("ids",ids).query(Listing.class).list();
+            var covers=images.variantCovers(options.stream().map(Listing::id).toList());
+            options.forEach(item -> rows.add(item.primary(covers.get(item.id()))));
+        }
+        return rows;
     }
 
     @GetMapping("/products/{id}")
     public Details product(@PathVariable long id) {
         var item = db.sql(PRODUCTS + " and p.id=?").param(id).query(Listing.class).optional()
                 .orElseThrow(() -> new NotFoundException("Product", id));
-        var urls = images.gallery(id).stream().map(ProductImages.Photo::url).toList();
-        return new Details(urls.isEmpty() ? item : item.primary(urls.get(0)), urls);
+        var gallery = images.gallery(id);
+        var urls = gallery.stream().filter(photo -> photo.variantId()==null && photo.valueId()==null)
+                .map(ProductImages.Photo::url).toList();
+        var specs=variants.specifications(id);
+        List<Configuration> choices = new ArrayList<>();
+        if (item.varied()) {
+            var attrs=variants.attributes(id);
+            var values=images.values(id);
+            String sql = """
+                select opt.id,coalesce(opt.price,p.sale_price) as price,coalesce(stock.available,0) as available
+                from product_variant opt join product p on p.id=opt.product_id left join (
+                """ + MarketplaceStock.BY_VARIANT + " and v.product_id=:id " + MarketplaceStock.VARIANT_GROUP
+                    + ") stock on stock.variant_id=opt.id where opt.product_id=:id and opt.active and coalesce(opt.price,p.sale_price)>0 order by opt.id";
+            for (var option:db.sql(sql).param("id",id).query(Position.class).list()) {
+                var photos=gallery.stream().filter(photo -> photo.variantId()!=null ? photo.variantId()==option.id()
+                        : photo.valueId()==null || values.getOrDefault(option.id(),Set.of()).contains(photo.valueId()))
+                        .sorted(Comparator.comparingInt(photo -> photo.variantId()!=null ? 0 : photo.valueId()!=null ? 1 : 2))
+                        .map(ProductImages.Photo::url).toList();
+                choices.add(new Configuration(option.id(),attrs.get(option.id()),option.price(),option.available(),
+                        photos,specs.getOrDefault(option.id(),List.of())));
+            }
+        }
+        return new Details(urls.isEmpty() ? item : item.primary(urls.get(0)),urls,choices,specs.getOrDefault(0L,List.of()));
     }
 
     @GetMapping("/products")
@@ -182,8 +226,8 @@ public class MarketplaceController {
                          when lower(p.name) like lower(:term) escape '!' then 2
                          when lower(c.display_name)=lower(:q) then 3 else 4 end,
                     """;
-            case "low" -> "c.currency,p.sale_price,";
-            case "high" -> "c.currency,p.sale_price desc,";
+            case "low" -> "c.currency,stock.price,";
+            case "high" -> "c.currency,stock.price desc,";
             case "name" -> "p.name,";
             default -> "";
         };
@@ -194,8 +238,8 @@ public class MarketplaceController {
                  and (:category='' or k.name=:category or parent.name=:category)
                  and (:currency='' or c.currency=:currency)
                 """ + (merchant.isBlank() ? "" : " and " + SELLER_KEY + "=:merchant")
-                + (min == null ? "" : " and p.sale_price>=:min")
-                + (max == null ? "" : " and p.sale_price<=:max")
+                + (min == null ? "" : " and stock.price>=:min")
+                + (max == null ? "" : " and stock.price<=:max")
                 + " order by " + order + "p.id desc limit :limit offset :offset";
         String prefix = search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         var query = db.sql(sql).param("q", search).param("term", "%" + prefix)

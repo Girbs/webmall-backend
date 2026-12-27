@@ -32,7 +32,7 @@ public class ShipmentLine extends AuditableEntity {
     private Long orderId;
     @Column(name = "order_line_id", nullable = false, updatable = false)
     private Long orderLineId;
-    @Column(name = "product_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", nullable = false, updatable = false)
     private Long productId;
 
     @Column(nullable = false, precision = 19, scale = 4, updatable = false)

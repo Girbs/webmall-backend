@@ -61,11 +61,11 @@ public class ProductService implements ProductLookup {
     public List<String> listingBlockers(Long id) {
         var ctx = accessPolicy.requirePermission(Permission.PRODUCT_VIEW);
         String sql = """
-                select c.status as company_status, c.sells_online, p.status, p.online, p.sale_price,
+                select c.status as company_status, c.sells_online, p.status, p.online, coalesce(stock.price,p.sale_price) as sale_price,
                        stock.product_id, stock.available, stock.active_lots, stock.frozen_lots
                 from product p join company c on c.id=p.company_id
                 left join (
-                """ + MarketplaceStock.BY_PRODUCT + " and l.company_id=:company and l.product_id=:id "
+                """ + MarketplaceStock.BY_PRODUCT + " and l.company_id=:company and v.product_id=:id "
                 + MarketplaceStock.GROUP + """
                 ) stock on stock.company_id=p.company_id and stock.product_id=p.id
                 where p.company_id=:company and p.id=:id
@@ -93,14 +93,19 @@ public class ProductService implements ProductLookup {
     public ProductView create(ProductRequest request) {
         CompanyContext ctx = accessPolicy.requirePermission(Permission.PRODUCT_MANAGE);
         String sku = request.sku().trim().toUpperCase();
-        if (products.existsByCompanyIdAndSkuIgnoreCase(ctx.companyId(), sku)) {
+        db.sql("select id from company where id=? for update").param(ctx.companyId()).query(Long.class).single();
+        if (db.sql("select count(*) from product_variant v join product p on p.id=v.product_id where p.company_id=? and lower(v.sku)=lower(?)")
+                .params(ctx.companyId(),sku).query(Integer.class).single()>0) {
             throw new BusinessRuleException("SKU '" + sku + "' is already used");
         }
         Product product = new Product();
         product.setCompanyId(ctx.companyId());
         product.setSku(sku);
         apply(product, request);
-        return toView(products.save(product));
+        products.saveAndFlush(product);
+        db.sql("insert into product_variant(id,product_id,combination,label,sku,barcode) values (?,?,'default','',?,?)")
+                .params(product.getId(),product.getId(),sku,product.getBarcode()).update();
+        return toView(product);
     }
 
     /** The SKU is fixed after creation (stock history refers to it); everything else is editable. */
@@ -111,14 +116,22 @@ public class ProductService implements ProductLookup {
         if (request.version() == null || !request.version().equals(product.getVersion())) {
             throw new BusinessRuleException("This product was changed by someone else. Reload and retry.");
         }
+        if (request.unit()!=null && request.unit()!=product.getUnit() && db.sql(
+                "select count(*) from reception_line l join product_variant v on l.variant_id=v.id where v.product_id=?")
+                .param(id).query(Long.class).single()>0)
+            throw new BusinessRuleException("The unit cannot change after stock has been received.");
         apply(product, request);
-        return toView(products.saveAndFlush(product));
+        products.saveAndFlush(product);
+        db.sql("update product_variant set barcode=? where id=?").params(product.getBarcode(),id).update();
+        return toView(product);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Product require(Long companyId, Long productId) {
-        return load(companyId, productId);
+        var result = byIds(companyId,List.of(productId)).get(productId);
+        if (result == null) throw new NotFoundException("Product",productId);
+        return result;
     }
 
     @Override
@@ -127,8 +140,55 @@ public class ProductService implements ProductLookup {
         if (productIds.isEmpty()) {
             return Map.of();
         }
-        return products.findByCompanyIdAndIdIn(companyId, productIds).stream()
-                .collect(Collectors.toMap(Product::getId, Function.identity()));
+        return operational(companyId,productIds).stream().collect(Collectors.toMap(Product::getId,Function.identity()));
+    }
+
+    @Transactional(readOnly=true)
+    public List<ProductView> options() {
+        var ctx = accessPolicy.requirePermission(Permission.PRODUCT_VIEW);
+        return operational(ctx.companyId(),null).stream().map(ProductService::toView).toList();
+    }
+
+    @Override
+    @Transactional
+    public Map<Long, Product> receiving(Long companyId, Collection<Long> variantIds) {
+        if (variantIds.isEmpty()) return Map.of();
+        db.sql("""
+            select p.id from product p where company_id=:company and p.id in
+            (select product_id from product_variant where id in (:ids)) order by p.id for update
+            """).param("company",companyId).param("ids",variantIds).query(Long.class).list();
+        return byIds(companyId,variantIds);
+    }
+
+    // The existing inventory and order APIs use productId as the sellable item identifier.
+    // Project a detached item so operational lookups never mutate the parent JPA entity.
+    private List<Product> operational(Long company, Collection<Long> ids) {
+        var q = db.sql("""
+            select p.*, v.id as item_id,v.label,v.sku as item_sku,v.barcode as item_barcode,
+                   v.active,coalesce(v.price,p.sale_price) as item_price
+            from product p join product_variant v on v.product_id=p.id where p.company_id=:company
+            """ + (ids==null ? " and (v.id<>p.id or not p.varied) order by p.name,v.id" : " and v.id in (:ids)"))
+                .param("company",company);
+        if(ids!=null) q.param("ids",ids);
+        return q.query((rs,i) -> {
+            Product item = new Product();
+            item.setCompanyId(company);
+            item.setParentId(rs.getLong("id"));
+            item.setCatalogUpdatedAt(rs.getTimestamp("updated_at").toInstant());
+            item.setId(rs.getLong("item_id"));
+            item.setSku(rs.getString("item_sku"));
+            item.setName(rs.getString("name")+(rs.getString("label").isEmpty() ? "" : " · "+rs.getString("label")));
+            item.setBarcode(rs.getString("item_barcode"));
+            item.setTracking(rs.getString("tracking"));
+            item.setSalePrice(rs.getBigDecimal("item_price"));
+            item.setUnit(UnitOfMeasure.valueOf(rs.getString("unit")));
+            item.setOnline(rs.getBoolean("online"));
+            item.setInStore(rs.getBoolean("in_store"));
+            item.setCategoryId(rs.getObject("category_id",Long.class));
+            item.setImageUrl(rs.getString("image_url"));
+            item.setStatus(rs.getBoolean("active") ? RecordStatus.valueOf(rs.getString("status")) : RecordStatus.INACTIVE);
+            return item;
+        }).list();
     }
 
     private Product load(Long companyId, Long id) {
@@ -154,7 +214,7 @@ public class ProductService implements ProductLookup {
     static ProductView toView(Product p) {
         return new ProductView(p.getId(), p.getSku(), p.getName(), p.getDescription(), p.getBarcode(),
                 p.getCategoryId(), p.getUnit(), p.getSalePrice(), p.isOnline(), p.isInStore(),
-                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion());
+                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion(),p.getTracking(),p.isVaried());
     }
 
     private static String blank(String value) {

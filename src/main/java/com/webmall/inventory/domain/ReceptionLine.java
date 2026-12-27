@@ -36,7 +36,7 @@ public class ReceptionLine extends AuditableEntity {
     @Column(name = "branch_id", nullable = false, updatable = false)
     private Long branchId;
 
-    @Column(name = "product_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", nullable = false, updatable = false)
     private Long productId;
 
     /** Optional: surplus and transfer lots have no supplier. */
@@ -51,6 +51,9 @@ public class ReceptionLine extends AuditableEntity {
 
     @Column(name = "lot_code", length = 60)
     private String lotCode;
+
+    @Column(length=120)
+    private String serialKey;
 
     @Column(name = "expiry_date")
     private LocalDate expiryDate;

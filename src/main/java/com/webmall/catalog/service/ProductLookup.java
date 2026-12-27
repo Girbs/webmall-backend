@@ -14,6 +14,9 @@ public interface ProductLookup {
     /** The product of this company, or {@link com.webmall.shared.exception.NotFoundException}. */
     Product require(Long companyId, Long productId);
 
+    /** Serialize new receipt drafts with tracking and configuration changes. */
+    Map<Long, Product> receiving(Long companyId, Collection<Long> variantIds);
+
     /** The products of this company among the ids, by id; unknown or foreign ids are simply absent. */
     Map<Long, Product> byIds(Long companyId, Collection<Long> productIds);
 }

@@ -40,7 +40,7 @@ public final class InventoryDtos {
     public record ReceptionLineView(Long id, Long productId, Long supplierId, BigDecimal quantity, BigDecimal unitCost,
                                     String lotCode, LocalDate expiryDate, String sku, String productName, String unit,
                                     BigDecimal salePrice, BigDecimal expectedRevenue, BigDecimal expectedTax,
-                                    BigDecimal expectedMargin) {
+                                    BigDecimal expectedMargin, Long parentId) {
     }
 
     public record ReceptionView(Long id, String reference, Long branchId, ReceptionSource sourceType,
@@ -55,7 +55,7 @@ public final class InventoryDtos {
                           BigDecimal received, BigDecimal onHand, Instant receivedAt, ReceptionSource source,
                           String sku, String productName, String unit, BigDecimal salePrice, BigDecimal reserved,
                           BigDecimal dispatched, BigDecimal transferred, BigDecimal deficit, BigDecimal physicalOnHand,
-                          BigDecimal expectedRevenue) {
+                          BigDecimal expectedRevenue, Long parentId) {
     }
 
     /** Stock of one product in one branch, summed over its lots. */
@@ -65,6 +65,6 @@ public final class InventoryDtos {
 
     public record StockView(Long branchId, Long productId, String sku, String productName, BigDecimal onHand,
                             BigDecimal value, String unit, BigDecimal reserved, BigDecimal physicalOnHand,
-                            BigDecimal physicalValue, BigDecimal expectedRevenue) {
+                            BigDecimal physicalValue, BigDecimal expectedRevenue, Long parentId) {
     }
 }

@@ -28,7 +28,7 @@ public class InventorySnapshotLine extends AuditableEntity {
     private Long companyId;
     @Column(name = "branch_id", nullable = false, updatable = false)
     private Long branchId;
-    @Column(name = "product_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", nullable = false, updatable = false)
     private Long productId;
 
     /** The lot (reception line) this line records. */

@@ -35,6 +35,34 @@ class ProductImageTests extends OrderTestSupport {
         return json.readTree(response.getResponse().getContentAsString()).get("id").asText();
     }
 
+    @Test void oneColorPhotoServesTwoSizes() throws Exception {
+        long p = pricedProduct(OWNER,"UNIT","10");
+        path=BASE+"/me/products/"+p+"/images";
+        String body="""
+            {"tracking":"NONE","variants":[
+            {"sku":"BLACK-S","attributes":{"Color":"Black","Size":"S"},"active":true},
+            {"sku":"BLACK-M","attributes":{"Color":"Black","Size":"M"},"active":true},
+            {"sku":"RED-S","attributes":{"Color":"Red","Size":"S"},"active":true}]}
+            """;
+        var response=mvc.perform(as(put(BASE+"/me/products/"+p+"/configurations"),OWNER,body))
+                .andExpect(status().isOk()).andReturn();
+        var options=json.readTree(response.getResponse().getContentAsString()).get("variants");
+        long item=options.get(0).get("id").asLong();
+        stockIn(OWNER,defaultBranchId(OWNER),item,"5","2");
+        String a=grant(request);
+        mvc.perform(post(path+"/"+a).header("X-Mock-User",OWNER).contentType("image/png").content(png))
+                .andExpect(status().isOk());
+        var value=db.sql("select value_id from variant_attribute_value x join attribute_value v on v.id=x.value_id where variant_id=? and v.label='Black'")
+                .param(item).query(Long.class).single();
+        mvc.perform(as(put(path+"/"+a+"/scope"),OWNER,"{\"valueId\":"+value+"}")).andExpect(status().isOk());
+        mvc.perform(get("/webmall/api/v1/marketplace/products/"+p)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.variants[0].imageUrls.length()").value(1))
+                .andExpect(jsonPath("$.variants[1].imageUrls.length()").value(1))
+                .andExpect(jsonPath("$.variants[2].imageUrls.length()").value(0));
+        mvc.perform(get("/webmall/api/v1/marketplace/items?ids="+item))
+                .andExpect(jsonPath("$[0].imageUrl").isNotEmpty());
+    }
+
     @Test void gallery() throws Exception {
         long p = pricedProduct(OWNER,"UNIT","10");
         path = BASE+"/me/products/"+p+"/images";

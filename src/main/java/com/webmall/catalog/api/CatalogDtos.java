@@ -34,7 +34,7 @@ public final class CatalogDtos {
     public record ProductView(Long id, String sku, String name, String description, String barcode, Long categoryId,
                               UnitOfMeasure unit, BigDecimal salePrice, boolean online, boolean inStore, String imageUrl,
                               RecordStatus status, Instant updatedAt,
-                              Long version) {
+                              Long version, String tracking, boolean varied) {
     }
 
     public record SupplierRequest(

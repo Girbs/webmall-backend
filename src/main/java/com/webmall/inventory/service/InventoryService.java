@@ -88,7 +88,7 @@ public class InventoryService {
                     }
                     return new StockView(entry.getKey().branchId(), product.getId(), product.getSku(), product.getName(),
                             available, cost, product.getUnit().name(), pending, available.add(pending), cost.add(pendingCost),
-                            SaleAmounts.of(available.multiply(product.getSalePrice()), company).net());
+                            SaleAmounts.of(available.multiply(product.getSalePrice()), company).net(),product.getParentId());
                 })
                 .filter(row -> includeEmpty || row.onHand().signum() > 0)
                 .sorted(Comparator.comparing(StockView::branchId).thenComparing(StockView::productName,
@@ -127,6 +127,6 @@ public class InventoryService {
                 lot.getQuantityReceived(), b.onHand(), lot.getReception().getReceivedAt(), lot.getReception().getSourceType(),
                 product.getSku(), product.getName(), product.getUnit().name(), product.getSalePrice(), reserved,
                 b.orders().subtract(reserved), b.transferred(), b.deficit(), b.physicalOnHand(reserved),
-                SaleAmounts.of(b.onHand().multiply(product.getSalePrice()), company).net());
+                SaleAmounts.of(b.onHand().multiply(product.getSalePrice()), company).net(),product.getParentId());
     }
 }

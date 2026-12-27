@@ -36,7 +36,23 @@ public class ProductImages {
 
     public record Request(String contentType, int size, UUID replaceId) {}
     public record Grant(String id) {}
-    public record Photo(String id, String url, int width, int height) {}
+    public record Photo(String id, String url, int width, int height, Long variantId, Long valueId) {}
+    public record Scope(Long variantId, Long valueId) {}
+
+    @Transactional
+    public List<Photo> scope(long product, UUID image, Scope scope) {
+        check(product,true);
+        if (scope.variantId()!=null && scope.valueId()!=null) throw changed();
+        if (scope.variantId()!=null && !db.sql("select id from product_variant where product_id=? and id=? and id<>product_id")
+                .params(product,scope.variantId()).query(Long.class).optional().isPresent()) throw changed();
+        if (scope.valueId()!=null && db.sql("""
+            select count(*) from product_variant v join variant_attribute_value x on x.variant_id=v.id
+            where v.product_id=? and x.value_id=?
+            """).params(product,scope.valueId()).query(Integer.class).single()==0) throw changed();
+        if (db.sql("update product_image set variant_id=?,value_id=? where product_id=? and id=? and sort_order is not null")
+                .params(scope.variantId(),scope.valueId(),product,image.toString()).update()!=1) throw changed();
+        return gallery(product);
+    }
     private record Pending(String objectKey, String sourceType, int sourceSize, String replaceId) {}
 
     private CompanyContext check(long product, boolean edit) {
@@ -60,9 +76,31 @@ public class ProductImages {
     // MarketplaceController calls these only with products returned by its eligibility query.
     public List<Photo> gallery(long product) {
         if (!storage.enabled()) return List.of();
-        return db.sql("select id,object_key,width,height from product_image where product_id=? and sort_order is not null order by sort_order")
+        return db.sql("select id,object_key,width,height,variant_id,value_id from product_image where product_id=? and sort_order is not null order by sort_order")
                 .param(product).query((rs,i) -> new Photo(rs.getString(1),storage.url(rs.getString(2)),
-                        rs.getInt(3),rs.getInt(4))).list();
+                        rs.getInt(3),rs.getInt(4),rs.getObject(5,Long.class),rs.getObject(6,Long.class))).list();
+    }
+
+    public Map<Long,Set<Long>> values(long product) {
+        Map<Long,Set<Long>> result=new HashMap<>();
+        db.sql("select x.variant_id,x.value_id from variant_attribute_value x join product_variant v on v.id=x.variant_id where v.product_id=?")
+                .param(product).query((rs,i)->Map.entry(rs.getLong(1),rs.getLong(2))).list()
+                .forEach(pair -> result.computeIfAbsent(pair.getKey(),k->new HashSet<>()).add(pair.getValue()));
+        return result;
+    }
+
+    public Map<Long,String> variantCovers(List<Long> ids) {
+        if (ids.isEmpty() || !storage.enabled()) return Map.of();
+        Map<Long,String> result=new HashMap<>();
+        db.sql("""
+            select v.id,i.object_key from product_variant v join product_image i on i.product_id=v.product_id
+            where v.id in (:ids) and i.sort_order is not null and (i.variant_id=v.id or
+            (i.variant_id is null and (i.value_id is null or exists
+            (select 1 from variant_attribute_value x where x.variant_id=v.id and x.value_id=i.value_id))))
+            order by case when i.variant_id is not null then 0 when i.value_id is not null then 1 else 2 end,i.sort_order
+            """).param("ids",ids).query((rs,i)->Map.entry(rs.getLong(1),rs.getString(2))).list()
+            .forEach(pair -> result.computeIfAbsent(pair.getKey(),k->storage.url(pair.getValue())));
+        return result;
     }
 
     public Map<Long,String> primaryUrls(List<Long> products) {
@@ -121,6 +159,10 @@ public class ProductImages {
             int index = current.size();
             if (target.replaceId()!=null) {
                 index = current.indexOf(target.replaceId());
+                db.sql("""
+                    update product_image set variant_id=(select variant_id from product_image where id=?),
+                    value_id=(select value_id from product_image where id=?) where id=?
+                    """).params(target.replaceId(),target.replaceId(),id).update();
                 retire(product,target.replaceId());
             }
             try {

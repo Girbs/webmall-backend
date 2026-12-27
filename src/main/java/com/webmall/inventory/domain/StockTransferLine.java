@@ -35,7 +35,7 @@ public class StockTransferLine extends AuditableEntity {
     @Column(name = "destination_branch_id", nullable = false, updatable = false)
     private Long destinationBranchId;
 
-    @Column(name = "product_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", nullable = false, updatable = false)
     private Long productId;
 
     @Column(name = "source_stock_id", nullable = false, updatable = false)

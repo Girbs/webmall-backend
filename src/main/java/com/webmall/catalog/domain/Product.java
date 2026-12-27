@@ -24,6 +24,11 @@ public class Product extends AuditableEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Transient private Long parentId;
+    @Transient private java.time.Instant catalogUpdatedAt;
+    @Column(length=8)
+    private String tracking = "NONE";
+    private boolean varied;
     private boolean online;
     private boolean inStore = true;
     @Column(length = 1024)
