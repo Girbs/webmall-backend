@@ -72,7 +72,7 @@ class OrderAssembly {
                 return assemble(customerId, company, branch, found.get(), address, catalogue, notes, clientReference);
             }
         }
-        throw new BusinessRuleException("Insufficient stock or a stock count is open at the selected branches");
+        throw new BusinessRuleException("Insufficient stock at a single branch or a stock count is open. Reduce quantities or split this seller’s items into separate orders.");
     }
 
     void assignReference(SalesOrder order) {

@@ -36,6 +36,7 @@ import java.util.TreeMap;
  */
 @Service
 public class PaymentService {
+    private final OrderActivity activity;
 
     public record Recorded(PaymentView payment, boolean created) {
     }
@@ -48,7 +49,8 @@ public class PaymentService {
     private final AccessPolicy accessPolicy;
 
     public PaymentService(PaymentRepository payments, SalesOrderRepository orders, DocumentNumbers numbers,
-                          AccessPolicy accessPolicy) {
+                          AccessPolicy accessPolicy, OrderActivity activity) {
+        this.activity=activity;
         this.payments = payments;
         this.orders = orders;
         this.numbers = numbers;
@@ -126,6 +128,7 @@ public class PaymentService {
             throw new BusinessRuleException("A cancelled order takes no payment");
         }
         BigDecimal amount = request.amount().setScale(4, RoundingMode.HALF_UP);
+        OrderActivity.checkTime(order);
         BigDecimal owed = order.getTotal().subtract(payments.receivedFor(orderId));
         if (amount.compareTo(owed) > 0) {
             throw new BusinessRuleException("This payment is more than what is still owed on the order ("
@@ -143,6 +146,10 @@ public class PaymentService {
         payment.setNote(request.note() == null || request.note().isBlank() ? null : request.note().trim());
         payment.setReceivedAt(Instant.now());
         payment.setReference(numbers.next(order.getCompanyId(), PREFIX));
+        if(order.getStage()!=null) {
+            activity.deadline(order,null);
+            activity.record(order,"PAYMENT_RECEIVED",null,true,false);
+        }
         return new Recorded(toView(payments.saveAndFlush(payment)), true);
     }
 
@@ -154,9 +161,15 @@ public class PaymentService {
                 .orElseThrow(() -> new NotFoundException("Payment", id));
         accessPolicy.requireBranchPermission(Permission.PAYMENT_MANAGE, payment.getBranchId());
         if (payment.getStatus() == PaymentStatus.RECEIVED) {
+            var order=orders.findForUpdateOfCompany(payment.getOrderId(),ctx.companyId()).orElseThrow();
             payment.setStatus(PaymentStatus.VOIDED);
             payment.setVoidedAt(Instant.now());
             payments.saveAndFlush(payment);
+            if(order.getStage()!=null) {
+                if(order.getStatus()==OrderStatus.PLACED && payments.receivedFor(order.getId()).signum()==0)
+                    activity.deadline(order,activity.payment);
+                activity.record(order,"PAYMENT_VOIDED",null,true,false);
+            }
         }
         return toView(payment);
     }

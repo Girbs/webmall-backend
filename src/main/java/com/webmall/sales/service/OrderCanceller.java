@@ -20,12 +20,14 @@ import java.time.Instant;
  */
 @Component
 class OrderCanceller {
+    private final OrderActivity activity;
 
     private final BranchStockGuard guard;
     private final SalesOrderRepository orders;
     private final PaymentRepository payments;
 
-    OrderCanceller(BranchStockGuard guard, SalesOrderRepository orders, PaymentRepository payments) {
+    OrderCanceller(BranchStockGuard guard, SalesOrderRepository orders, PaymentRepository payments, OrderActivity activity) {
+        this.activity=activity;
         this.guard = guard;
         this.orders = orders;
         this.payments = payments;
@@ -33,6 +35,10 @@ class OrderCanceller {
 
     /** Cancelling twice is harmless: the second call returns the order as it already is. */
     SalesOrder cancel(SalesOrder order) {
+        return cancel(order,"CANCELLED",null);
+    }
+
+    SalesOrder cancel(SalesOrder order,String stage,String reason) {
         if (order.getStatus() == OrderStatus.CANCELLED) {
             return order;
         }
@@ -43,6 +49,11 @@ class OrderCanceller {
             throw new BusinessRuleException("Money was received for this order: void its payments before cancelling it");
         }
         guard.enter(order.getCompanyId(), order.getBranchId());
+        if(order.getStage()!=null) {
+            order.setStage(stage);
+            activity.deadline(order,null);
+            activity.record(order,stage,reason,true,true);
+        }
         order.setStatus(OrderStatus.CANCELLED);
         order.setCancelledAt(Instant.now());
         return orders.saveAndFlush(order);

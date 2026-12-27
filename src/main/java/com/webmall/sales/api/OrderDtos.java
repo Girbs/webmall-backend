@@ -58,8 +58,11 @@ public final class OrderDtos {
             @NotEmpty @Valid List<OrderLineRequest> lines) {
     }
 
+    public record Progress(String stage, String groupReference, String pickupLocation, Instant reservedUntil,
+                           Instant expectedReady, String serviceCase) {}
+
     public record Basket(@NotBlank @Size(max=80) String merchant, @NotNull Long addressId,
-                         @NotEmpty @Size(max=100) List<@NotNull @Valid OrderLineRequest> lines) {}
+                         @NotEmpty @Size(max=100) List<@NotNull @Valid OrderLineRequest> lines, Long pickupBranch) {}
 
     public record GroupCheckout(@NotNull @Size(min=2,max=25) List<@Valid @NotNull Confirmation> orders) {}
 
@@ -79,7 +82,7 @@ public final class OrderDtos {
                                     String currency, boolean pricesIncludeTax, BigDecimal taxRate, BigDecimal subtotal,
                                     BigDecimal taxTotal, BigDecimal total, ShippingAddress shipTo, String notes,
                                     Instant placedAt, Instant cancelledAt, List<CustomerOrderLineView> lines,
-                                    Long version) {
+                                    Long version, Progress progress) {
     }
 
     public record CustomerInfo(Long id, String fullName, String email, String phone) {
@@ -94,6 +97,6 @@ public final class OrderDtos {
     public record OrderView(Long id, String reference, Long branchId, CustomerInfo customer, OrderStatus status,
                             String currency, boolean pricesIncludeTax, BigDecimal taxRate, BigDecimal subtotal,
                             BigDecimal taxTotal, BigDecimal total, ShippingAddress shipTo, String notes,
-                            Instant placedAt, Instant cancelledAt, List<OrderLineView> lines, Long version) {
+                            Instant placedAt, Instant cancelledAt, List<OrderLineView> lines, Long version, Progress progress) {
     }
 }

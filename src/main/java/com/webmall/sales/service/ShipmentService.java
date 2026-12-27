@@ -46,6 +46,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class ShipmentService {
+    private final OrderActivity activity;
 
     public record Shipped(ShipmentView shipment, boolean created) {
     }
@@ -60,7 +61,8 @@ public class ShipmentService {
     private final AccessPolicy accessPolicy;
 
     public ShipmentService(ShipmentRepository shipments, BranchStockGuard guard, SalesOrderRepository orders, ProductLookup products,
-                           DocumentNumbers numbers, AccessPolicy accessPolicy) {
+                           DocumentNumbers numbers, AccessPolicy accessPolicy, OrderActivity activity) {
+        this.activity=activity;
         this.shipments = shipments;
         this.guard = guard;
         this.orders = orders;
@@ -98,9 +100,14 @@ public class ShipmentService {
                 .orElseThrow(() -> new NotFoundException("Shipment", id));
         accessPolicy.requireBranchPermission(Permission.SHIPMENT_MANAGE, shipment.getBranchId());
         if (shipment.getStatus() == ShipmentStatus.SHIPPED) {
+            var order=orders.findForUpdateOfCompany(shipment.getOrderId(),ctx.companyId()).orElseThrow();
             shipment.setStatus(ShipmentStatus.DELIVERED);
             shipment.setDeliveredAt(Instant.now());
             shipments.saveAndFlush(shipment);
+            if (order.getStage()!=null && order.getStatus()==OrderStatus.SHIPPED &&
+                    shipments.findByCompanyIdAndOrderIdOrderByIdAsc(ctx.companyId(),order.getId()).stream()
+                            .allMatch(s->s.getStatus()==ShipmentStatus.DELIVERED))
+                activity.transition(order,order.getPickupLocation()==null?"DELIVERED":"PICKED_UP",null);
         }
         return views(ctx.companyId(), List.of(shipment)).get(0);
     }
@@ -113,6 +120,15 @@ public class ShipmentService {
      */
     @Transactional
     public Shipped ship(Long orderId, ShipRequest request) {
+        return ship(orderId,request,false);
+    }
+
+    void collect(Long orderId) {
+        var result=ship(orderId,new ShipRequest("pickup-"+orderId,"Store pickup",null,null,null),true);
+        deliver(result.shipment().id());
+    }
+
+    private Shipped ship(Long orderId, ShipRequest request,boolean pickup) {
         CompanyContext ctx = CompanyContextHolder.require();
         SalesOrder order = orders.findForUpdateOfCompany(orderId, ctx.companyId())
                 .orElseThrow(() -> new NotFoundException("Order", orderId));
@@ -130,6 +146,10 @@ public class ShipmentService {
         if (order.getStatus() == OrderStatus.SHIPPED) {
             throw new BusinessRuleException("Everything in this order has already shipped");
         }
+        OrderActivity.checkTime(order);
+        if(order.getStage()!=null && (!List.of("READY","PARTIALLY_SHIPPED").contains(order.getStage())
+                || pickup!=(order.getPickupLocation()!=null)))
+            throw new BusinessRuleException("Prepare the order and use its selected fulfillment method.");
         guard.enter(order.getCompanyId(), order.getBranchId());
 
         Map<Long, BigDecimal> shippedBefore = new HashMap<>();
@@ -178,6 +198,10 @@ public class ShipmentService {
         shipment.setReference(numbers.next(order.getCompanyId(), PREFIX));
         boolean allShipped = waiting.values().stream().allMatch(q -> q.signum() == 0);
         order.setStatus(allShipped ? OrderStatus.SHIPPED : OrderStatus.PARTIALLY_SHIPPED);
+        if(order.getStage()!=null) {
+            activity.deadline(order,null);
+            if(!pickup) activity.transition(order,order.getStatus().name(),null);
+        }
         orders.saveAndFlush(order);
         return new Shipped(views(ctx.companyId(), List.of(shipments.saveAndFlush(shipment))).get(0), true);
     }

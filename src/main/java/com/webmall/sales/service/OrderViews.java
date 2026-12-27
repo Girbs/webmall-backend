@@ -23,6 +23,12 @@ final class OrderViews {
     private OrderViews() {
     }
 
+    private static com.webmall.sales.api.OrderDtos.Progress progress(SalesOrder o) {
+        if (o.getStage()==null) return null;
+        return new com.webmall.sales.api.OrderDtos.Progress(o.getStage(),o.getGroupReference(),o.getPickupLocation(),
+                o.getReservedUntil(),o.getExpectedReady(),o.getServiceCase());
+    }
+
     static ShippingAddress address(SalesOrder o) {
         if (o.getCustomerAddressId() == null) return null;
         return new ShippingAddress(o.getShipRecipient(), o.getShipPhone(), o.getShipLine1(), o.getShipLine2(),
@@ -46,7 +52,7 @@ final class OrderViews {
         }).toList();
         return new CustomerOrderView(o.getId(), o.getReference(), o.getCompanyId(), companyName, o.getStatus(),
                 o.getCurrency(), o.isPricesIncludeTax(), o.getTaxRate(), o.getSubtotal(), o.getTaxTotal(), o.getTotal(),
-                address(o), o.getNotes(), o.getPlacedAt(), o.getCancelledAt(), lines, o.getVersion());
+                address(o), o.getNotes(), o.getPlacedAt(), o.getCancelledAt(), lines, o.getVersion(), progress(o));
     }
 
     static OrderView forCompany(SalesOrder o, CustomerSummary customer, Map<Long, Product> products) {
@@ -60,6 +66,6 @@ final class OrderViews {
                 : new CustomerInfo(customer.id(), customer.fullName(), customer.email(), customer.phone());
         return new OrderView(o.getId(), o.getReference(), o.getBranchId(), info, o.getStatus(), o.getCurrency(),
                 o.isPricesIncludeTax(), o.getTaxRate(), o.getSubtotal(), o.getTaxTotal(), o.getTotal(), address(o),
-                o.getNotes(), o.getPlacedAt(), o.getCancelledAt(), lines, o.getVersion());
+                o.getNotes(), o.getPlacedAt(), o.getCancelledAt(), lines, o.getVersion(), progress(o));
     }
 }

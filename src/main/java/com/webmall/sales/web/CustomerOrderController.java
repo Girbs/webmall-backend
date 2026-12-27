@@ -8,6 +8,8 @@ import com.webmall.sales.api.OrderDtos.CustomerOrderView;
 import com.webmall.sales.api.OrderDtos.PlaceOrderRequest;
 import com.webmall.sales.service.CustomerOrderService;
 import jakarta.validation.Valid;
+import com.webmall.sales.service.OrderWorkflow;
+import com.webmall.sales.service.OrderActivity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -21,7 +23,12 @@ public class CustomerOrderController {
 
     private final CustomerOrderService orders;
 
-    public CustomerOrderController(CustomerOrderService orders) {
+    private final OrderWorkflow workflow;
+    private final OrderActivity activity;
+
+    public CustomerOrderController(CustomerOrderService orders, OrderWorkflow workflow, OrderActivity activity) {
+        this.workflow=workflow;
+        this.activity=activity;
         this.orders = orders;
     }
 
@@ -55,5 +62,21 @@ public class CustomerOrderController {
     @PostMapping("/{id}/cancel")
     public CustomerOrderView cancel(@PathVariable Long id) {
         return orders.cancel(id);
+    }
+
+    @GetMapping("/{id}/activity")
+    public List<OrderActivity.Entry> activity(@PathVariable Long id) {
+        orders.get(id);
+        return activity.history(id);
+    }
+
+    @PostMapping(value="/{id}/activity",consumes="application/json")
+    public void update(@PathVariable Long id,@Valid @RequestBody OrderWorkflow.Action action) {
+        workflow.customer(id,action);
+    }
+
+    @GetMapping("/pickup")
+    public List<OrderActivity.Pickup> pickup(@RequestParam String merchant) {
+        return workflow.pickups(merchant);
     }
 }

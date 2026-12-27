@@ -86,6 +86,18 @@ public class SalesOrder extends AuditableEntity {
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
 
+    @Column(length=24)
+    private String stage;
+    @Column(length=36)
+    private String groupReference;
+    @Column(length=400)
+    private String pickupLocation;
+    private Instant reservedUntil;
+    private Instant expectedReady;
+    private boolean reminderSent;
+    @Column(length=24)
+    private String serviceCase;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<OrderLine> lines = new ArrayList<>();

@@ -33,6 +33,10 @@ public class SellerOrderMail {
 
     @Scheduled(initialDelayString = "${webmall.orders.mail-start-ms:10000}", fixedDelay = 5000)
     public void deliver() {
+        db.update("""
+                delete from seller_order_mail where order_id in
+                (select id from sales_order where status='CANCELLED')
+                """);
         var pending = db.query("""
                 select o.id, o.company_id, o.reference, o.currency, o.total, m.attempts
                 from seller_order_mail m join sales_order o on o.id=m.order_id

@@ -26,3 +26,32 @@ Deploy the backend first. Back up and rehearse V30 on a PostgreSQL staging copy 
 - Authenticated POST /customers/me/orders/quote accepts a basket with merchant (published slug), addressId and lines containing productId and quantity. Returns currency, subtotal, tax, total and pricesIncludeTax. No stock is reserved.
 - Authenticated POST /customers/me/orders/confirm accepts basket, clientReference, currency and total. Reuse the client reference when retrying the same order. The existing customer placement service checks ownership and sellable inventory. A currency or total mismatch rolls back placement. Payment is separate.
 - Build the storefront with REACT_APP_SALESFORCE_PRODUCTION_ORG_ID set to the public production Web-to-Lead organization ID and REACT_APP_MERCHANT_URL pointing to the merchant portal. See corporatewebsite/MARKETPLACE.md for deployment checks.
+
+## Seller fulfillment and order support (V36)
+
+Deploy the backend with Flyway enabled before publishing both web clients. Check
+WEBMALL_PORTAL_ORIGIN and WEBMALL_MARKETPLACE_ORIGIN point to their respective
+public HTTPS sites. Order notices use the configured RecoveryMail provider and
+sender. Monitor order_activity_mail and seller_order_mail for increasing attempts.
+A send retry can occur after an interrupted delivery. Messages stay in the order
+history and email links require sign-in.
+
+- Marketplace confirmation creates one order per seller. POST /customers/me/orders/confirm-group
+  takes an orders array of confirmations with one shared address. Each seller must
+  fulfill its basket from one branch. The returned progress.groupReference links
+  the orders. Settle each balance with its seller. No online charge is made.
+- In Merchant Portal → Orders → Pickup settings, company managers can publish
+  instructions for active retail stores. GET /customers/me/orders/pickup?merchant=slug
+  lists these locations. Pass the selected pickupBranch in both quote and confirmation.
+  A contact address is still required. Existing orders retain the original pickup instructions.
+- GET and POST /{id}/activity under /customers/me/orders and /merchants/me/orders
+  read history and submit actions. Customers can MESSAGE, DISPUTE or request a RETURN
+  after receipt. Sellers can ACCEPT with optional expectedReady, DECLINE with a reason,
+  PREPARE, mark READY, confirm COLLECT for pickup, COMPLETE, MESSAGE and RESOLVE.
+  Use the shipments API for delivery. Return and dispute resolutions document the
+  outcome. They do not refund payments or move stock.
+- Unpaid reservation windows default to WEBMALL_ORDERS_RESPONSE=24h after placement,
+  WEBMALL_ORDERS_PAYMENT=48h after acceptance and WEBMALL_ORDERS_PICKUP=72h after
+  pickup readiness. The minute sweep queues a reminder within two hours of expiry.
+  Any recorded receipt or shipment prevents automatic cancellation. Legacy direct
+  placement, pre-migration orders and POS retain their original fulfillment flow.

@@ -94,6 +94,22 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                 + "\n\nIf you did not request this, ignore this email.\nWebmall Marketplace");
     }
 
+    public void orderActivity(String email,String reference,String event,long orderId,long activityId,boolean seller) {
+        if (!(seller?enabled():customerEnabled()) || email==null || email.isBlank())
+            throw new IllegalStateException("Order mail unavailable");
+        String url=seller ? origin+"/sales?order="+orderId : marketplace+"/account/orders/"+orderId;
+        String change=switch(event) {
+            case "PLACED" -> "Order placed. Awaiting seller confirmation. No online payment was taken.";
+            case "RESERVATION_ENDING" -> "Your reservation is approaching its deadline.";
+            case "READY" -> "Your order is ready. Check the fulfillment details.";
+            case "CUSTOMER_MESSAGE","SELLER_MESSAGE" -> "You have a new order message.";
+            default -> event.replace('_',' ').toLowerCase(java.util.Locale.ROOT);
+        };
+        send(email,"WebMall order "+reference+" · "+change,
+                "Order "+reference+"\n"+change+"\n\nSign in to view this order:\n"+url,
+                "order-update-"+activityId+"-"+seller);
+    }
+
     public void communityInvitation(String email, String sender) {
         if (!customerEnabled()) throw new IllegalStateException("Community mail unavailable");
         send(email, "Invitation to connect on WebMall",
@@ -123,7 +139,7 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
         send(recipient, "New Webmall order " + reference,
                 "A customer placed order " + reference + ".\nOrder total: " + amount
                 + "\n\nOpen Orders in the Merchant Portal to review the items, payment status and delivery details."
-                + "\n" + origin + "/\n\nThis notification does not confirm payment.", "seller-order-" + orderId);
+                + "\n" + origin + "/sales?order=" + orderId + "\n\nThis notification does not confirm payment.", "seller-order-" + orderId);
     }
 
     private void send(String email, String subject, String text) {

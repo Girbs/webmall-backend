@@ -8,6 +8,8 @@ import com.webmall.sales.api.OrderDtos.QuoteRequest;
 import com.webmall.sales.service.CheckoutService;
 import com.webmall.sales.service.OrderService;
 import jakarta.validation.Valid;
+import com.webmall.sales.service.OrderWorkflow;
+import com.webmall.sales.service.OrderActivity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,7 +23,12 @@ public class OrderController {
 
     private final CheckoutService checkout;
 
-    public OrderController(OrderService orders, CheckoutService checkout) {
+    private final OrderWorkflow workflow;
+    private final OrderActivity activity;
+
+    public OrderController(OrderService orders, CheckoutService checkout, OrderWorkflow workflow, OrderActivity activity) {
+        this.workflow=workflow;
+        this.activity=activity;
         this.checkout = checkout;
         this.orders = orders;
     }
@@ -55,5 +62,26 @@ public class OrderController {
     @PostMapping("/{id}/cancel")
     public OrderView cancel(@PathVariable Long id) {
         return orders.cancel(id);
+    }
+
+    @GetMapping("/{id}/activity")
+    public List<OrderActivity.Entry> activity(@PathVariable Long id) {
+        orders.get(id);
+        return activity.history(id);
+    }
+
+    @PostMapping(value="/{id}/activity",consumes="application/json")
+    public void update(@PathVariable Long id,@Valid @RequestBody OrderWorkflow.Action action) {
+        workflow.seller(id,action);
+    }
+
+    @GetMapping("/pickup")
+    public List<OrderActivity.Pickup> pickup() {
+        return workflow.settings();
+    }
+
+    @PostMapping(value="/pickup/{branch}",consumes="application/json")
+    public void configure(@PathVariable Long branch,@Valid @RequestBody OrderWorkflow.Location location) {
+        workflow.configure(branch,location);
     }
 }

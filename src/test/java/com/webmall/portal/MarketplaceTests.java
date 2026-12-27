@@ -22,6 +22,87 @@ class MarketplaceTests extends OrderTestSupport {
         return json.readTree(response.getResponse().getContentAsString()).get("slug").asText();
     }
 
+    @org.springframework.beans.factory.annotation.Autowired com.webmall.sales.service.OrderWorkflow workflow;
+    @org.springframework.beans.factory.annotation.Autowired com.webmall.sales.service.OrderJobs orderJobs;
+
+    @Test
+    void paidPickupSurvivesExpiryAndCanOnlyBeHandedOverOnce() throws Exception {
+        long product = pricedProduct(OWNER,"UNIT","10");
+        var store=mvc.perform(as(post(BASE+"/me/branches"),OWNER,
+                "{\"code\":\"COLLECT\",\"name\":\"Counter\",\"type\":\"RETAIL_STORE\"}"))
+                .andExpect(status().isCreated()).andReturn();
+        long branch=json.readTree(store.getResponse().getContentAsString()).get("id").asLong();
+        stockIn(OWNER,branch,product,"3","2");
+        String user=shopper();
+        String basket = """
+            {"merchant":"%s","addressId":%d,"pickupBranch":%d,"lines":[{"productId":%d,"quantity":2}]}
+            """.formatted(sellerKey(product),addressOf(user),branch,product);
+        String path=AUTH+"/me/orders/";
+        String seller=BASE+"/me/orders/";
+        mvc.perform(post(path+"quote").header("X-Mock-User",user).contentType("application/json").content(basket))
+                .andExpect(status().isConflict());
+        mvc.perform(as(post(seller+"pickup/"+branch),OWNER,"{\"location\":\"Front desk\"}")).andExpect(status().isOk());
+        var quote=json.readTree(mvc.perform(post(path+"quote").header("X-Mock-User",user)
+                .contentType("application/json").content(basket)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String request = """
+            {"basket":%s,"clientReference":"pickup-test","currency":"%s","total":%s}
+            """.formatted(basket,quote.get("currency").asText(),quote.get("total").asText());
+        var placed=mvc.perform(post(path+"confirm").header("X-Mock-User",user).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.progress.pickupLocation").value("Front desk")).andReturn();
+        long id=json.readTree(placed.getResponse().getContentAsString()).get("id").asLong();
+        mvc.perform(as(post(seller+id+"/payments"),OWNER,"{\"method\":\"CASH\",\"amount\":10}")).andExpect(status().isCreated());
+        workflow.reviewDeadline(id,companyId(OWNER));
+        mvc.perform(post(path+id+"/cancel").header("X-Mock-User",user).contentType("application/json").content("{}"))
+                .andExpect(status().isConflict());
+        for(String step:java.util.List.of("ACCEPT","PREPARE","READY","COLLECT"))
+            mvc.perform(as(post(seller+id+"/activity"),OWNER,"{\"action\":\""+step+"\"}")).andExpect(status().isOk());
+        mvc.perform(as(post(seller+id+"/activity"),OWNER,"{\"action\":\"COLLECT\"}")).andExpect(status().isConflict());
+        mvc.perform(get(path+id).header("X-Mock-User",user)).andExpect(jsonPath("$.progress.stage").value("PICKED_UP"));
+        assertThat(onHand(OWNER,branch,product)).isEqualByComparingTo("1");
+        mvc.perform(post(path+id+"/activity").header("X-Mock-User",user).contentType("application/json")
+                .content("{\"action\":\"RETURN\",\"text\":\"Wrong size\"}")).andExpect(status().isOk());
+        mvc.perform(as(post(seller+id+"/activity"),OWNER,"{\"action\":\"COMPLETE\"}")).andExpect(status().isConflict());
+        mvc.perform(as(post(seller+id+"/activity"),OWNER,"{\"action\":\"RESOLVE\",\"text\":\"Exchanged at counter\"}"))
+                .andExpect(status().isOk());
+        orderJobs.deliver();
+        verify(mail).orderActivity(anyString(),anyString(),eq("RETURN_REQUESTED"),eq(id),anyLong(),eq(true));
+        verify(mail).orderActivity(eq(user),anyString(),eq("PICKED_UP"),eq(id),anyLong(),eq(false));
+    }
+
+    @Test
+    void marketplaceWorkflowProtectsConversationsAndReleasesExpiredStock() throws Exception {
+        long product = pricedProduct(OWNER,"UNIT","10");
+        long branch = defaultBranchId(OWNER);
+        stockIn(OWNER,branch,product,"3","2");
+        String user = shopper();
+        String basket = """
+            {"merchant":"%s","addressId":%d,"lines":[{"productId":%d,"quantity":2}]}
+            """.formatted(sellerKey(product),addressOf(user),product);
+        String path = AUTH+"/me/orders/";
+        var result = mvc.perform(post(path+"quote").header("X-Mock-User",user).contentType("application/json").content(basket))
+                .andExpect(status().isOk()).andReturn();
+        var quote=json.readTree(result.getResponse().getContentAsString());
+        String request = """
+            {"basket":%s,"clientReference":"workflow-test","currency":"%s","total":%s}
+            """.formatted(basket,quote.get("currency").asText(),quote.get("total").asText());
+        var placed=mvc.perform(post(path+"confirm").header("X-Mock-User",user).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.progress.stage").value("PENDING")).andReturn();
+        long id=json.readTree(placed.getResponse().getContentAsString()).get("id").asLong();
+        String endpoint=id+"/activity";
+        mvc.perform(get(path+endpoint).header("X-Mock-User",shopper())).andExpect(status().isNotFound());
+        mvc.perform(post(path+endpoint).header("X-Mock-User",user).contentType("application/json")
+                .content("{\"action\":\"ACCEPT\"}")).andExpect(status().isConflict());
+        for(String step:java.util.List.of("ACCEPT","PREPARE","READY"))
+            mvc.perform(as(post(BASE+"/me/orders/"+endpoint),OWNER,"{\"action\":\""+step+"\"}")).andExpect(status().isOk());
+        mvc.perform(get(path+endpoint).header("X-Mock-User",user)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[3].eventType").value("READY"));
+        jdbc.update("update sales_order set reserved_until=? where id=?",java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(30)),id);
+        workflow.reviewDeadline(id,companyId(OWNER));
+        workflow.reviewDeadline(id,companyId(OWNER));
+        mvc.perform(get(path+id).header("X-Mock-User",user)).andExpect(jsonPath("$.progress.stage").value("EXPIRED"));
+        assertThat(onHand(OWNER,branch,product)).isEqualByComparingTo("3");
+    }
+
     @Test
     void catalogFollowsPostedLotsAndChannel() throws Exception {
         long id = pricedProduct(OWNER,"UNIT","14");
