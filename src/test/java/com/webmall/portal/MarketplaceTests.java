@@ -96,6 +96,24 @@ class MarketplaceTests extends OrderTestSupport {
             mvc.perform(as(post(BASE+"/me/orders/"+endpoint),OWNER,"{\"action\":\""+step+"\"}")).andExpect(status().isOk());
         mvc.perform(get(path+endpoint).header("X-Mock-User",user)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[3].eventType").value("READY"));
+        for (String text : java.util.List.of("Hello", "Can I change delivery?")) {
+            mvc.perform(post(path+endpoint).header("X-Mock-User",user).contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("action","MESSAGE","text",text))))
+                    .andExpect(status().isOk());
+        }
+        String inbox="/me/orders/pending-replies";
+        var pending=fetch(inbox+"?branchId="+branch,OWNER);
+        assertThat(pending.size()).isEqualTo(1);
+        assertThat(fetch(inbox,SOLO).size()).isZero();
+        assertThat(pending.get(0).has("detail")).isFalse();
+        assertThat(pending.get(0).get("orderId").asLong()).isEqualTo(id);
+        assertThat(fetch("/me/orders/"+endpoint,OWNER).get(5).get("detail").asText()).isEqualTo("Can I change delivery?");
+        orderJobs.deliver();
+        String companyEmail = jdbc.queryForObject("select email from company where id=?",String.class,companyId(OWNER));
+        verify(mail,times(2)).orderActivity(eq(companyEmail),anyString(),eq("CUSTOMER_MESSAGE"),eq(id),anyLong(),eq(true));
+        mvc.perform(as(post(BASE+"/me/orders/"+endpoint),OWNER,"{\"action\":\"MESSAGE\",\"text\":\"Yes\"}"))
+                .andExpect(status().isOk());
+        assertThat(fetch(inbox,OWNER).size()).isZero();
         jdbc.update("update sales_order set reserved_until=? where id=?",java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(30)),id);
         workflow.reviewDeadline(id,companyId(OWNER));
         workflow.reviewDeadline(id,companyId(OWNER));

@@ -66,6 +66,11 @@ public class OrderController {
         return unpaid ? orders.unpaid() : orders.list();
     }
 
+    @GetMapping("/pending-replies")
+    public List<OrderWorkflow.PendingReply> pendingReplies(@RequestParam(required = false) Long branchId) {
+        return workflow.pendingReplies(branchId);
+    }
+
     @GetMapping("/summary")
     public List<OrderSummary> summary(@RequestParam(required = false) Long branchId,
                                                                     @RequestParam(defaultValue = "30") int days) {

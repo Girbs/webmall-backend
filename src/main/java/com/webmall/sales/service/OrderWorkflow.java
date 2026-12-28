@@ -44,6 +44,28 @@ public class OrderWorkflow {
         return activity.locations(companies.storefrontId(slug));
     }
 
+    public record PendingReply(long orderId, String reference, long messageId, Instant occurredAt) {}
+
+    // Only a seller message answers the customer. Fulfillment updates must not clear the queue.
+    @Transactional(readOnly = true)
+    public List<PendingReply> pendingReplies(Long branchId) {
+        var scope = sellers.branchScope(ORDER_VIEW);
+        if (branchId != null) sellers.requireBranchPermission(ORDER_VIEW, branchId);
+        boolean all = branchId == null && scope.all();
+        var branches = branchId == null ? scope.branchIds() : java.util.Set.of(branchId);
+        if (!all && branches.isEmpty()) return List.of();
+        String sql = """
+            select o.id as order_id, o.reference, a.id as message_id, a.occurred_at
+            from sales_order o join order_activity a on a.order_id=o.id
+            where o.company_id=:company and a.event_type='CUSTOMER_MESSAGE'
+            and not exists (select 1 from order_activity later where later.order_id=o.id
+                and later.id>a.id and later.event_type in ('CUSTOMER_MESSAGE','SELLER_MESSAGE'))
+            """ + (all ? "" : " and o.branch_id in (:branches)") + " order by a.id desc limit 50";
+        var query = db.sql(sql).param("company", CompanyContextHolder.require().companyId());
+        if (!all) query.param("branches", branches);
+        return query.query(PendingReply.class).list();
+    }
+
     public List<OrderActivity.Pickup> settings() {
         return activity.locations(sellers.requireCompanyPermission(COMPANY_MANAGE).companyId());
     }

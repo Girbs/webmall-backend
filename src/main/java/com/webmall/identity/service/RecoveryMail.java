@@ -107,6 +107,7 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
         if (!(seller?enabled():customerEnabled()) || email==null || email.isBlank())
             throw new IllegalStateException("Order mail unavailable");
         String url=seller ? origin+"/sales?order="+orderId : marketplace+"/account/orders/"+orderId;
+        if (seller && "CUSTOMER_MESSAGE".equals(event)) url += "&tab=messages";
         String change=switch(event) {
             case "PLACED" -> "Order placed. Awaiting seller confirmation. No online payment was taken.";
             case "RESERVATION_ENDING" -> "Your reservation is approaching its deadline.";

@@ -63,7 +63,13 @@ public class OrderJobs {
             try {
                 mail.orderActivity(n.email(),n.reference(),n.eventType(),n.orderId(),n.id(),n.seller());
                 db.sql("delete from order_activity_mail where activity_id=? and seller=?").params(n.id(),n.seller()).update();
-            } catch(RuntimeException failure) { log.warn("Pending order activity email {}",n.id()); }
+            } catch (RuntimeException failure) {
+                String reason = n.email() == null || n.email().isBlank() ? "missing recipient"
+                        : !(n.seller() ? mail.enabled() : mail.customerEnabled()) ? "mail configuration"
+                        : "provider or transport failure";
+                log.warn("Pending order activity email {} event={} audience={} attempt={} reason={}",
+                        n.id(), n.eventType(), n.seller() ? "seller" : "customer", n.attempts()+1, reason);
+            }
         }
     }
 }
