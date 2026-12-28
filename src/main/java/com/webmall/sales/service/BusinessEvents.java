@@ -32,13 +32,13 @@ public class BusinessEvents {
                        @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal price) {}
     public record Create(@NotBlank @Size(max=150) String name, @NotBlank @Size(max=2000) String description,
         @NotBlank @Size(max=80) String category, @Size(max=1000) String image, @NotBlank @Size(max=250) String venue,
-        @NotBlank @Size(max=80) String zone, @NotNull @Future Instant starts, @NotNull Instant ends,
+        @NotBlank @Size(max=80) String zone, @NotNull @Future(message="Choose a start date and time in the future.") Instant starts, @NotNull Instant ends,
         @Positive int capacity, @NotNull @Pattern(regexp="INFO|EXTERNAL|FREE|PAID") String mode,
         @Size(max=1000) String externalUrl, boolean restricted, @NotNull @Size(max=20) List<@Valid @NotNull Tier> tiers) {}
     public record Option(long id,String name,BigDecimal price) {}
     public record Event(long id,String name,String description,String category,String image,String venue,String zone,
             Instant starts,Instant ends,String mode,String externalUrl,String currency,String merchant,String slug,
-            boolean published,String privateKey,int capacity,int registered,List<Option> tiers) {}
+            boolean published,String privateKey,int capacity,int registered,List<Option> tiers,long revision,boolean ticketTermsLocked) {}
     public record Registration(long tier,String invite) {}
     public record Pass(long id,String name,String tier,Long orderId,String credential,String status,Instant starts,String venue) {}
     public record Scan(@NotBlank @Size(max=36) String credential) {}
@@ -60,16 +60,53 @@ public class BusinessEvents {
         } catch (IllegalArgumentException ex) { return false; }
     }
 
+    @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+    public org.springframework.http.ProblemDetail invalidEvent(
+            org.springframework.web.bind.MethodArgumentNotValidException failure) {
+        Map<String,String> fields = new TreeMap<>();
+        failure.getBindingResult().getFieldErrors().forEach(error ->
+                fields.putIfAbsent(error.getField(), error.getDefaultMessage()));
+        if (failure.getBindingResult().getTarget() instanceof Create event && event.starts()!=null
+                && event.ends()!=null && !event.ends().isAfter(event.starts())) {
+            fields.put("ends","End date and time must be after the start.");
+        }
+        return eventErrors(fields);
+    }
+
+    private org.springframework.http.ProblemDetail eventErrors(Map<String,String> fields) {
+        StringJoiner summary = new StringJoiner(" · ");
+        fields.forEach((key,message) -> summary.add(key + " — " + message));
+        var problem = org.springframework.http.ProblemDetail.forStatusAndDetail(
+                org.springframework.http.HttpStatus.BAD_REQUEST, summary.toString());
+        problem.setTitle("Validation failed");
+        problem.setProperty("errors", fields);
+        return problem;
+    }
+
     @PostMapping("/merchants/me/events")
     public long create(@Valid @RequestBody Create e) {
         long company=merchant();
-        check(ZoneId.getAvailableZoneIds().contains(e.zone()) && e.ends().isAfter(e.starts()),"Check timezone and end date");
+        return save(company,e,null,0);
+    }
+
+    @PutMapping("/merchants/me/events/{id}")
+    public void edit(@PathVariable long id,@RequestParam long revision,@Valid @RequestBody Create e) {
+        save(merchant(),e,id,revision);
+    }
+
+    private long save(long company,Create e,Long editing,long revision) {
+        check(ZoneId.getAvailableZoneIds().contains(e.zone()),"Unrecognized event time zone");
+        check(e.ends().isAfter(e.starts()),"End date and time must be after the start.");
         check(e.image()==null || https(e.image()),"Use an HTTPS image");
         check(!e.mode().equals("EXTERNAL") || e.externalUrl()!=null && https(e.externalUrl()),"Enter an HTTPS registration link");
         boolean paid=e.mode().equals("PAID");
         check(!paid || companies.licensed(company,"FINANCE"),"Paid events require Finance");
         check(paid==!e.tiers().isEmpty() && e.tiers().stream().map(Tier::name).distinct().count()==e.tiers().size(),
                 "Provide unique ticket types for paid events only");
+        if (editing!=null) {
+            update(company,editing,revision,e);
+            return editing;
+        }
         var keys=new GeneratedKeyHolder();
         db.sql("""
             insert into business_event(company_id,name,description,category,image,venue,zone,starts,ends,capacity,currency,mode,external_url,private_key)
@@ -79,9 +116,52 @@ public class BusinessEvents {
                 e.mode(),e.mode().equals("EXTERNAL")?e.externalUrl():null,e.restricted()?UUID.randomUUID().toString():null)
                 .update(keys,"id");
         long id=keys.getKey().longValue();
+        insertTiers(id,e);
+        return id;
+    }
+
+    private void insertTiers(long id,Create e) {
         if (e.mode().equals("FREE")) addTier(id,"General admission",BigDecimal.ZERO);
         for (var tier:e.tiers()) addTier(id,tier.name(),tier.price());
-        return id;
+    }
+
+    private boolean hasAdmissions(long id) {
+        return db.sql("select exists(select 1 from admission where event_id=?)").param(id).query(Boolean.class).single();
+    }
+
+    private List<Option> options(long id) {
+        return db.sql("select id,name,price from admission_tier where event_id=? order by price,id")
+                .param(id).query(Option.class).list();
+    }
+
+    private void update(long company,long id,long revision,Create e) {
+        // Registration takes the same row lock before checking capacity and prices.
+        var mode=db.sql("""
+            select mode from business_event where id=? and company_id=? and revision=?
+            and starts>current_timestamp for update
+            """).params(id,company,revision).query(String.class).optional()
+                .orElseThrow(()->new BusinessRuleException("Event unavailable or changed. Refresh the events list."));
+        check(e.capacity()>=count(id),"Capacity cannot be lower than current reservations.");
+        boolean changed=!mode.equals(e.mode());
+        if (!changed && mode.equals("PAID")) {
+            var prices=new TreeMap<String,BigDecimal>();
+            for (var tier:options(id)) prices.put(tier.name(),tier.price().stripTrailingZeros());
+            changed=prices.size()!=e.tiers().size() || e.tiers().stream().anyMatch(t ->
+                !t.price().stripTrailingZeros().equals(prices.get(t.name())));
+        }
+        if (changed) {
+            check(!hasAdmissions(id),"Registration type and prices are locked after the first reservation.");
+            db.sql("delete from admission_tier where event_id=?").param(id).update();
+            insertTiers(id,e);
+        }
+        db.sql("""
+            update business_event set name=?,description=?,category=?,image=?,venue=?,starts=?,ends=?,
+                capacity=?,mode=?,external_url=?,revision=revision+1,
+                private_key=case when ? then coalesce(private_key,?) else null end
+            where id=? and company_id=?
+            """).params(e.name(),e.description(),e.category(),e.image(),e.venue(),
+                java.sql.Timestamp.from(e.starts()),java.sql.Timestamp.from(e.ends()),e.capacity(),e.mode(),
+                e.mode().equals("EXTERNAL")?e.externalUrl():null,e.restricted(),UUID.randomUUID().toString(),id,company).update();
     }
 
     private void addTier(long event,String name,BigDecimal price) {
@@ -94,7 +174,7 @@ public class BusinessEvents {
         var profile=companies.getView(company);
         check(!published || profile.storefrontPublished() && (profile.directoryVisible() && companies.licensed(company,"PRESENCE")
                 || profile.sellsOnline() && companies.licensed(company,"COMMERCE")),"Publish your business profile first");
-        check(db.sql("update business_event set published=? where company_id=? and id=? and ends>current_timestamp")
+        check(db.sql("update business_event set published=?,revision=revision+1 where company_id=? and id=? and ends>current_timestamp")
                 .params(published,company,id).update()==1,"Event unavailable");
     }
 
@@ -130,8 +210,7 @@ public class BusinessEvents {
                 r.getString("venue"),r.getString("zone"),r.getTimestamp("starts").toInstant(),r.getTimestamp("ends").toInstant(),
                 r.getString("mode"),r.getString("external_url"),r.getString("currency"),r.getString("display_name"),
                 r.getString("storefront_slug"),r.getBoolean("published"),company==null?null:r.getString("private_key"),
-                r.getInt("capacity"),count(id),db.sql("select id,name,price from admission_tier where event_id=? order by price")
-                        .param(id).query(Option.class).list());
+                r.getInt("capacity"),count(id),options(id),r.getLong("revision"),company!=null && hasAdmissions(id));
         }).list();
     }
 

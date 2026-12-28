@@ -8,6 +8,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Transactional
 class ServiceOrderTests extends OrderTestSupport {
+    @Test void invalidEventIdentifiesDatesAndTicketPrice() throws Exception {
+        String response=mvc.perform(as(post(BASE+"/me/events"),OWNER,"""
+            {"name":"Concert","category":"Music","description":"Live","venue":"Hall","zone":"UTC",
+            "starts":"2020-12-28T16:43:00Z","ends":"2020-12-25T16:43:00Z","mode":"PAID","capacity":213,
+            "tiers":[{"name":"General admission","price":0}]}
+            """)).andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        var problem=json.readTree(response);
+        assertThat(problem.path("detail").asText()).contains("starts","ends","tiers[0].price");
+        assertThat(problem.at("/errors/starts").asText()).contains("future");
+        assertThat(problem.at("/errors/ends").asText()).contains("after");
+    }
+
     @Test void fixedServiceUsesPublishedPriceAndNoInventory() throws Exception {
         long company=companyId(OWNER);
         jdbc.update("update company set offers_services=true,storefront_published=true,directory_visible=true where id=?",company);
@@ -57,6 +69,31 @@ class ServiceOrderTests extends OrderTestSupport {
         jdbc.update("update company_license set status='SUSPENDED' where company_id=?",company);
         assertThat(json.readTree(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path+"?invite="+invite))
             .andReturn().getResponse().getContentAsString())).isEmpty();
+    }
+
+    @Test void editPublishedEventPreservesAdmissionAndRejectsStaleChanges() throws Exception {
+        long company=companyId(OWNER);
+        jdbc.update("update company set directory_visible=true,storefront_published=true where id=?",company);
+        jdbc.update("insert into company_license(company_id,license_id,status) select ?,id,'ACTIVE' from license where code='EVENTS'",company);
+        String events=BASE+"/me/events";
+        String body="""
+            {"name":"Workshop","category":"Training","description":"Live","venue":"Old hall","zone":"UTC",
+            "starts":"2099-01-01T10:00:00Z","ends":"2099-01-01T12:00:00Z","mode":"FREE","capacity":4,"tiers":[]}
+            """;
+        var id=mvc.perform(as(post(events),OWNER,body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mvc.perform(as(post(events+"/"+id+"/publication?published=true"),OWNER,"{}")).andExpect(status().isOk());
+        long tier=fetch("/me/events",OWNER).at("/0/tiers/0/id").asLong();
+        mvc.perform(as(post("/webmall/api/v1/customers/me/events/"+id),shopper(),"{\"tier\":"+tier+"}")).andExpect(status().isOk());
+        String edit=events+"/"+id+"?revision=";
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(edit+1),OWNER,
+            body.replace("Old hall","New hall"))).andExpect(status().isOk());
+        var event=fetch("/me/events",OWNER).get(0);
+        assertThat(event.get("venue").asText()).isEqualTo("New hall");
+        assertThat(event.get("published").asBoolean()).isTrue();
+        assertThat(event.at("/tiers/0/id").asLong()).isEqualTo(tier);
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(edit+1),OWNER,body)).andExpect(status().isConflict());
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(edit+2),OWNER,
+            body.replace("FREE","INFO"))).andExpect(status().isConflict());
     }
 
     @Test void paidAdmissionRequiresPaymentAndCannotBeReused() throws Exception {
