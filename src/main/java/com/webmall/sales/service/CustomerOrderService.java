@@ -155,7 +155,7 @@ public class CustomerOrderService {
 
     private SalesOrder prepare(PlaceOrderRequest request, Long customerId, String clientReference, Long pickup, AddressSnapshot address) {
         CompanyView company = companies.getView(request.companyId());
-        if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline()) {
+        if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline() || !companies.licensed(company.id(), "COMMERCE")) {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
 

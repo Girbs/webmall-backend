@@ -10,6 +10,7 @@ import java.util.Map;
  * catalog's repositories, and every lookup is filtered by company so one tenant cannot reach another's products.
  */
 public interface ProductLookup {
+    long directService(long company);
 
     /** The product of this company, or {@link com.webmall.shared.exception.NotFoundException}. */
     Product require(Long companyId, Long productId);

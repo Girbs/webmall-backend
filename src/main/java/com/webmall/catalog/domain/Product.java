@@ -19,6 +19,12 @@ import java.math.BigDecimal;
 @Setter
 @NoArgsConstructor
 public class Product extends AuditableEntity {
+    @Column(nullable=false, length=12, updatable=false)
+    private String productType = "PHYSICAL";
+    @Column(nullable=false, length=12)
+    private String pricingModel = "UNIT";
+    private boolean bookingRequired;
+    private boolean internalService;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

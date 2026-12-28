@@ -17,7 +17,7 @@ import java.util.Set;
  * @param branches         branch id to what the employee may do there
  */
 public record CompanyContext(Long userId, Long companyId, String email, String fullName, boolean owner,
-                              Set<Permission> ownerPermissions, Map<Long, BranchAccess> branches) {
+                              Set<Permission> ownerPermissions, Map<Long, BranchAccess> branches, Set<String> features) {
 
     /** What one employee may do in one branch: the role they hold there and the permissions it grants. */
     public record BranchAccess(Long branchId, String roleName, Set<Permission> permissions) {

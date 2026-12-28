@@ -141,6 +141,7 @@ public class ReceptionService {
         for (ReceptionLine line : reception.getLines()) {
             Product product = posting.get(line.getProductId());
             if ("SERIAL".equals(product.getTracking())) line.setSerialKey(line.getLotCode().toUpperCase(java.util.Locale.ROOT));
+            if (!"PHYSICAL".equals(product.getProductType())) throw new BusinessRuleException("Only physical products can be received");
             if (!product.isActive()) {
                 throw new BusinessRuleException("Product " + product.getSku() + " is inactive");
             }
@@ -212,6 +213,7 @@ public class ReceptionService {
             if ("SERIAL".equals(product.getTracking()) && (r.quantity().compareTo(BigDecimal.ONE)!=0
                     || !serials.add(r.lotCode().trim().toUpperCase(java.util.Locale.ROOT))))
                 throw new BusinessRuleException("Enter each unique serial number on its own line with quantity one.");
+            if (!"PHYSICAL".equals(product.getProductType())) throw new BusinessRuleException("Only physical products can be received");
             if (!product.isActive()) {
                 throw new BusinessRuleException("Product " + product.getSku() + " is inactive");
             }

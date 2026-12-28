@@ -67,7 +67,8 @@ public final class OrderDtos {
     }
 
     public record Progress(String stage, String groupReference, String pickupLocation, Instant reservedUntil,
-                           Instant expectedReady, String serviceCase) {}
+                           Instant expectedReady, String serviceCase, String orderType, int quoteRevision,
+                           Instant quotedAt, Instant validUntil, Instant acceptedAt, String terms, BigDecimal deposit) {}
 
     public record Basket(@NotBlank @Size(max=80) String merchant, @NotNull Long addressId,
                          @NotEmpty @Size(max=100) List<@NotNull @Valid OrderLineRequest> lines, Long pickupBranch) {}

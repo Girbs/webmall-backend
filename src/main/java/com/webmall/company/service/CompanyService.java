@@ -27,7 +27,7 @@ import java.util.Locale;
 
 import static com.webmall.company.service.CompanyMapper.applySettings;
 import static com.webmall.company.service.CompanyMapper.blankToNull;
-import static com.webmall.company.service.CompanyMapper.toView;
+
 
 @Service
 public class CompanyService implements CompanyLookup {
@@ -72,6 +72,34 @@ public class CompanyService implements CompanyLookup {
     }
 
     // Serialize address allocation across PostgreSQL replicas until the company write commits.
+    private CompanyView toView(Company company) {
+        return CompanyMapper.toView(company, db.queryForList("""
+                select upper(k.name) from company_category cc join product_category k on k.id=cc.category_id
+                where cc.company_id=? and not cc.is_primary order by k.name
+                """, String.class, company.getId()));
+    }
+
+    @Transactional
+    public void govern(long id,boolean verified,java.util.Set<com.webmall.company.domain.BusinessCategory> categories) {
+        db.update("update company set verified=?,version=version+1 where id=?",verified,id);
+        classify(load(id),categories);
+    }
+
+    private void classify(Company company, java.util.Set<com.webmall.company.domain.BusinessCategory> secondary) {
+        db.update("delete from company_category where company_id=?", company.getId());
+        var categories = new java.util.HashSet<>(secondary);
+        categories.add(company.getBusinessCategory());
+        for (var category : categories) {
+            boolean primary = category == company.getBusinessCategory();
+            if (db.update("""
+                    insert into company_category(company_id,category_id,is_primary,primary_slot)
+                    select ?,id,?,? from product_category where category_type='BUSINESS' and slug=? and status='ACTIVE'
+                    """, company.getId(), primary, primary ? 1 : null,
+                    "business-" + category.name().toLowerCase(java.util.Locale.ROOT)) != 1)
+                throw new BusinessRuleException("Business category unavailable");
+        }
+    }
+
     private void lockAddresses() {
         db.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             if ("PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())) {
@@ -102,7 +130,13 @@ public class CompanyService implements CompanyLookup {
         company.setOffersServices(request.offersServices());
         lockAddresses();
         company.setStorefrontSlug(StorefrontAddress.allocate(company.getDisplayName(), companies::existsByStorefrontSlug));
-        Company saved = companies.save(company);
+        Company saved = companies.saveAndFlush(company);
+        classify(saved, java.util.Set.of());
+        db.update("""
+                insert into company_license(company_id,license_id,status)
+                select ?,id,'ACTIVE' from license where code='PRESENCE'
+                or (code='SERVICES' and ?) or (? and code in ('COMMERCE','INVENTORY','POS','FINANCE','DELIVERY','ANALYTICS'))
+                """, saved.getId(), request.offersServices(), account == null || request.sellsOnline() || request.sellsInStore());
 
         events.publishEvent(new CompanyRegisteredEvent(saved.getId(), saved.getDisplayName(),
                 saved.getMerchantType(), saved.getBusinessCategory(), saved.getCountry(), saved.getEmail(),
@@ -119,6 +153,12 @@ public class CompanyService implements CompanyLookup {
     /** Facts about a company for other modules; the caller is responsible for tenant checks. */
     @Override
     @Transactional(readOnly = true)
+    public boolean licensed(long companyId, String feature) {
+        return Boolean.TRUE.equals(db.queryForObject("select exists(select 1 from company_feature where company_id=? and code=?)",
+                Boolean.class, companyId, feature));
+    }
+
+    @Override
     public Long storefrontId(String slug) {
         return companies.storefrontId(slug).orElseThrow(() -> new BusinessRuleException("Store unavailable"));
     }
@@ -147,7 +187,12 @@ public class CompanyService implements CompanyLookup {
                 throw new BusinessRuleException("The storefront address '" + slug + "' is already taken");
             }
         }
+        db.queryForObject("select id from company where id=? for update", Long.class, company.getId());
+        var secondary = request.secondaryCategories() == null ? toView(company).secondaryCategories().stream()
+                .map(com.webmall.company.domain.BusinessCategory::valueOf).collect(java.util.stream.Collectors.toSet())
+                : request.secondaryCategories();
         applySettings(company, request, slug);
+        classify(company, secondary);
         company.setBannerKey(replace(company.getId(), company.getBannerKey(), request.bannerImage(), false));
         company.setLogoKey(replace(company.getId(), company.getLogoKey(), request.logoImage(), true));
         if (request.logoImage() != null) company.setLogoUrl(null);

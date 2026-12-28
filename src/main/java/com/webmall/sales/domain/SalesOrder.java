@@ -53,11 +53,11 @@ public class SalesOrder extends AuditableEntity {
     private boolean pricesIncludeTax;
     @Column(name = "tax_rate", nullable = false, precision = 7, scale = 4, updatable = false)
     private BigDecimal taxRate;
-    @Column(nullable = false, precision = 19, scale = 4, updatable = false)
+    @Column(nullable = false, precision = 19, scale = 4, updatable = true)
     private BigDecimal subtotal;
-    @Column(name = "tax_total", nullable = false, precision = 19, scale = 4, updatable = false)
+    @Column(name = "tax_total", nullable = false, precision = 19, scale = 4, updatable = true)
     private BigDecimal taxTotal;
-    @Column(nullable = false, precision = 19, scale = 4, updatable = false)
+    @Column(nullable = false, precision = 19, scale = 4, updatable = true)
     private BigDecimal total;
 
     @Column(name = "customer_address_id", updatable = false)
@@ -89,6 +89,14 @@ public class SalesOrder extends AuditableEntity {
 
     @Column(length=24)
     private String stage;
+    private String orderType = "SALE";
+    private int quoteRevision;
+    private boolean scheduled;
+    private Instant quotedAt;
+    private Instant validUntil;
+    private Instant acceptedAt;
+    private String terms;
+    private BigDecimal deposit = BigDecimal.ZERO;
     @Column(length=36)
     private String groupReference;
     @Column(length=400)

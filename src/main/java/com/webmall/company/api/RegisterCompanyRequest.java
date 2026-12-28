@@ -34,9 +34,4 @@ public record RegisterCompanyRequest(
         String[] parts = ownerFullName.trim().split(" ", 2);
         return parts[0].length() <= 75 && (parts.length == 1 || parts[1].trim().length() <= 75);
     }
-
-    @AssertTrue(message = "select at least one sales channel")
-    public boolean isAnyChannelSelected() {
-        return sellsOnline || sellsInStore || offersServices;
-    }
 }

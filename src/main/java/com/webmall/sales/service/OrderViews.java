@@ -26,7 +26,8 @@ final class OrderViews {
     private static com.webmall.sales.api.OrderDtos.Progress progress(SalesOrder o) {
         if (o.getStage()==null) return null;
         return new com.webmall.sales.api.OrderDtos.Progress(o.getStage(),o.getGroupReference(),o.getPickupLocation(),
-                o.getReservedUntil(),o.getExpectedReady(),o.getServiceCase());
+                o.getReservedUntil(),o.getExpectedReady(),o.getServiceCase(),o.getOrderType(),o.getQuoteRevision(),
+                o.getQuotedAt(),o.getValidUntil(),o.getAcceptedAt(),o.getTerms(),o.getDeposit());
     }
 
     static ShippingAddress address(SalesOrder o) {
@@ -36,6 +37,13 @@ final class OrderViews {
     }
 
     static CustomerOrderView forCustomer(SalesOrder o, String companyName, Map<Long, Product> products) {
+        if (List.of("SERVICE","BOOKING","MIXED").contains(o.getOrderType())) {
+            var items = o.getLines().stream().map(l -> new CustomerOrderLineView(l.getProductId(),null,
+                    l.getCommercialDescription(),l.getQuantity(),l.getUnitPrice(),l.getLineTotal())).toList();
+            return new CustomerOrderView(o.getId(),o.getReference(),o.getCompanyId(),companyName,o.getStatus(),
+                    o.getCurrency(),o.isPricesIncludeTax(),o.getTaxRate(),o.getSubtotal(),o.getTaxTotal(),o.getTotal(),
+                    null,o.getNotes(),o.getPlacedAt(),o.getCancelledAt(),items,o.getVersion(),progress(o));
+        }
         Map<Long, BigDecimal[]> sums = new LinkedHashMap<>();
         Map<Long, BigDecimal> prices = new HashMap<>();
         for (OrderLine line : o.getLines()) {
@@ -59,7 +67,7 @@ final class OrderViews {
         List<OrderLineView> lines = o.getLines().stream().map(l -> {
             Product p = products.get(l.getProductId());
             return new OrderLineView(l.getId(), l.getProductId(), p == null ? null : p.getSku(),
-                    p == null ? null : p.getName(), l.getStockId(), l.getQuantity(), l.getUnitPrice(), l.getUnitCost(),
+                    l.getCommercialDescription()!=null ? l.getCommercialDescription() : p == null ? null : p.getName(), l.getStockId(), l.getQuantity(), l.getUnitPrice(), l.getUnitCost(),
                     l.getLineTotal());
         }).toList();
         CustomerInfo info = customer == null ? null

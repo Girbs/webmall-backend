@@ -67,11 +67,18 @@ public class Company extends AuditableEntity {
     @Column(nullable = false)
     private boolean offersServices;
 
+    @Column(length=254) private String publicEmail;
+    @Column(length=40) private String publicPhone;
+    @Column(length=40) private String whatsapp;
+    @Column(length=500) private String portfolioUrl;
+    private java.time.Instant publishedAt;
+
     // Branding & storefront
     @Column(length = 80)
     private String storefrontSlug;
     @Column(nullable = false)
     private boolean storefrontPublished;
+    private boolean directoryVisible;
     @Column(length = 200)
     private String tagline;
     @Column(length = 200)

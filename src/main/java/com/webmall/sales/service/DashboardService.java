@@ -73,6 +73,7 @@ public class DashboardService {
     @Transactional(readOnly = true)
     public Dashboard dashboard(Long branch, String period) {
         var ctx = CompanyContextHolder.require();
+        if (!ctx.features().contains("ANALYTICS")) throw new ForbiddenException("Analytics unavailable");
         if (branch != null && !ctx.canAccessBranch(branch)) throw new ForbiddenException("Branch unavailable");
         Long company = ctx.companyId();
         ZoneId zone;

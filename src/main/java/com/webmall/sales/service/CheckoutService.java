@@ -42,6 +42,7 @@ public class CheckoutService {
         access.requireBranchPermission(Permission.PAYMENT_MANAGE, branch);
         access.requireBranchPermission(Permission.INVENTORY_VIEW, branch);
         access.requireBranchPermission(Permission.PRODUCT_VIEW, branch);
+        if (!companies.licensed(companyId, "POS") || !companies.licensed(companyId,"COMMERCE")) throw new BusinessRuleException("Point of sale is not enabled");
         return companyId;
     }
 

@@ -13,7 +13,7 @@ import java.util.Set;
  */
 public record SessionView(Long userId, Long companyId, String email, String fullName, boolean owner,
                           Set<Permission> permissions, Set<Permission> companyPermissions, List<Long> branchIds,
-                          Map<Long, BranchRole> branchRoles, boolean mockAuthentication) {
+                          Map<Long, BranchRole> branchRoles, boolean mockAuthentication, Set<String> features) {
 
     public record BranchRole(String roleName, Set<Permission> permissions) {
     }

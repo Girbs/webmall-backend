@@ -122,8 +122,8 @@ public class MerchantDemo implements ApplicationRunner {
             var c = companies.getCurrent();
             companies.updateCurrent(new UpdateCompanyRequest(c.legalName(), c.displayName(), c.businessCategory(),
                     c.registrationNumber(), c.taxId(), c.email(), c.phone(), null, c.currency(), c.timezone(),
-                    false, valueOf(5), true, true, false, "algo-leaders-demo", true,
-                    "Pantry staples and specialty drinks", c.slogan(), "Local demonstration store", null, null, null, "#fc7618", c.version()));
+                    false, valueOf(5), true, true, false, "algo-leaders-demo", true, false,
+                    "Pantry staples and specialty drinks", c.slogan(), "Local demonstration store", null, null, null, "#fc7618", null, null, null, null, null, c.version()));
             var main = branches.list().get(0);
             branches.update(main.id(), branch(main.code(), main.name(), main.type(), "12 Market Street", main.version()));
             Long store = branches.create(branch("DT01", "Downtown Market", BranchType.RETAIL_STORE, "82 Park Avenue", null)).id();
@@ -180,7 +180,7 @@ public class MerchantDemo implements ApplicationRunner {
                     group < 2 ? "food-grocery-drinks" : "food-grocery-pantry");
             for (int i = group * 4; i < group * 4 + 4; i++) {
                 ids.add(products.create(new ProductRequest("AL-" + (100 + i), PRODUCTS[i], null, null,
-                        "DEMO-" + (100 + i), category, UnitOfMeasure.UNIT, valueOf(PRICES[i], 2), true, true, null, ACTIVE, null)).id());
+                        "DEMO-" + (100 + i), category, UnitOfMeasure.UNIT, valueOf(PRICES[i], 2), true, true, null, ACTIVE, null, null, null, null)).id());
             }
             for (int site = 0; site < sites.size(); site++) {
                 var lines = new ArrayList<ReceptionLineRequest>();

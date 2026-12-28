@@ -50,8 +50,11 @@ class OrderCanceller {
         if (payments.receivedFor(order.getId()).signum() > 0) {
             throw new BusinessRuleException("Money was received for this order: void its payments before cancelling it");
         }
-        guard.enter(order.getCompanyId(), order.getBranchId());
+        if ("COMPLETED".equals(order.getStage()) && !"SALE".equals(order.getOrderType()))
+            throw new BusinessRuleException("Completed services cannot be cancelled");
+        if (order.getLines().stream().anyMatch(l -> l.getStockId()!=null)) guard.enter(order.getCompanyId(), order.getBranchId());
         if(order.getStage()!=null) {
+            if (order.isScheduled()) activity.releaseBookings(order.getId());
             order.setStage(stage);
             activity.deadline(order,null);
             activity.record(order,stage,reason,true,true);

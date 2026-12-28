@@ -96,6 +96,6 @@ public class SessionController {
         ctx.branches().forEach((id, access) -> roles.put(id, new BranchRole(access.roleName(), access.permissions())));
         return new SessionView(ctx.userId(), ctx.companyId(), ctx.email(), ctx.fullName(), ctx.isOwner(),
                 ctx.permissions(), ctx.ownerPermissions(), ctx.branchIds().stream().sorted().toList(), roles,
-                mockAuthentication);
+                mockAuthentication, ctx.features());
     }
 }

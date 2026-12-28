@@ -43,18 +43,23 @@ public class OrderActivity {
                 .param(id).query(Entry.class).list();
     }
 
-    void record(SalesOrder order,String event,String detail,boolean customer,boolean seller) {
-        if(order.getStage()==null) return;
+    long record(SalesOrder order,String event,String detail,boolean customer,boolean seller) {
+        if(order.getStage()==null) return 0;
         var keys=new GeneratedKeyHolder();
         db.sql("insert into order_activity(order_id,event_type,detail) values(?,?,?)")
                 .params(order.getId(),event,detail).update(keys,"id");
         long id=keys.getKey().longValue();
         if(customer) queue(id,false);
         if(seller) queue(id,true);
+        return id;
     }
 
     private void queue(long id,boolean seller) {
         db.sql("insert into order_activity_mail(activity_id,seller) values(?,?)").params(id,seller).update();
+    }
+
+    void releaseBookings(long id) {
+        db.sql("update reservation set status='CANCELLED' where order_id=? and status in ('HELD','CONFIRMED')").param(id).update();
     }
 
     void transition(SalesOrder order,String stage,String detail) {

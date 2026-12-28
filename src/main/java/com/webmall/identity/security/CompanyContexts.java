@@ -45,7 +45,7 @@ public final class CompanyContexts {
             return Optional.empty();
         }
         return Optional.of(new CompanyContext(membership.getUser().getId(), membership.getCompanyId(),
-                membership.getUser().getEmail(), membership.getUser().getFullName(), owner, ownerPermissions, branches));
+                membership.getUser().getEmail(), membership.getUser().getFullName(), owner, ownerPermissions, branches, Set.of()));
     }
 
     public static Set<Permission> permissionsOf(Collection<PermissionSet> sets) {

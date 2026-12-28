@@ -37,6 +37,7 @@ import java.util.TreeMap;
 @Service
 public class PaymentService {
     private final com.webmall.rewards.Rewards rewards;
+    private final ResourceCalendar calendar;
     private final OrderActivity activity;
 
     public record Recorded(PaymentView payment, boolean created) {
@@ -50,7 +51,8 @@ public class PaymentService {
     private final AccessPolicy accessPolicy;
 
     public PaymentService(com.webmall.rewards.Rewards rewards, PaymentRepository payments, SalesOrderRepository orders, DocumentNumbers numbers,
-                          AccessPolicy accessPolicy, OrderActivity activity) {
+                          AccessPolicy accessPolicy, OrderActivity activity, ResourceCalendar calendar) {
+        this.calendar=calendar;
         this.rewards=rewards;
         this.activity=activity;
         this.payments = payments;
@@ -130,6 +132,11 @@ public class PaymentService {
             throw new BusinessRuleException("A cancelled order takes no payment");
         }
         BigDecimal amount = request.amount().setScale(4, RoundingMode.HALF_UP);
+        if (!"SALE".equals(order.getOrderType()) && order.getAcceptedAt()==null)
+            throw new BusinessRuleException("The customer must accept the quote before payment");
+        if (order.isScheduled() && "ACCEPTED".equals(order.getStage())
+                && order.getDeposit().signum()>0 && !order.getValidUntil().isAfter(Instant.now()))
+            throw new BusinessRuleException("The booking hold has expired");
         OrderActivity.checkTime(order);
         BigDecimal owed = order.getTotal().subtract(payments.receivedFor(orderId));
         if (amount.compareTo(owed) > 0) {
@@ -153,6 +160,11 @@ public class PaymentService {
             activity.record(order,"PAYMENT_RECEIVED",null,true,false);
         }
         payments.saveAndFlush(payment);
+        if (order.isScheduled() && "ACCEPTED".equals(order.getStage())
+                && order.getDeposit().signum()>0 && payments.receivedFor(orderId).compareTo(order.getDeposit())>=0) {
+            calendar.confirm(order);
+            activity.transition(order,"CONFIRMED",null);
+        }
         rewards.qualify(order.getCustomerId());
         return new Recorded(toView(payment), true);
     }
@@ -171,7 +183,7 @@ public class PaymentService {
             rewards.reverse(order.getId());
             payments.saveAndFlush(payment);
             if(order.getStage()!=null) {
-                if(order.getStatus()==OrderStatus.PLACED && payments.receivedFor(order.getId()).signum()==0)
+                if("SALE".equals(order.getOrderType()) && order.getStatus()==OrderStatus.PLACED && payments.receivedFor(order.getId()).signum()==0)
                     activity.deadline(order,activity.payment);
                 activity.record(order,"PAYMENT_VOIDED",null,true,false);
             }

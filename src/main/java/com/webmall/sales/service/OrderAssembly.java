@@ -57,7 +57,7 @@ class OrderAssembly {
             if (product == null) {
                 throw new NotFoundException("Product", line.productId());
             }
-            if (!product.isActive() || !(address == null ? product.isInStore() : product.isOnline())) {
+            if (!"PHYSICAL".equals(product.getProductType()) || !product.isActive() || !(address == null ? product.isInStore() : product.isOnline())) {
                 throw new BusinessRuleException(product.getName() + " is not available");
             }
             if (product.getSalePrice().signum() <= 0) {
@@ -73,6 +73,42 @@ class OrderAssembly {
             }
         }
         throw new BusinessRuleException("Insufficient stock at a single branch or a stock count is open. Reduce quantities or split this seller’s items into separate orders.");
+    }
+
+    private OrderLine addPhysical(SalesOrder order,Allocation a,BigDecimal price,long parent,String description) {
+        OrderLine line = new OrderLine();
+        line.setCompanyId(order.getCompanyId());
+        line.setBranchId(order.getBranchId());
+        line.setProductId(a.productId());
+        line.setStockId(a.lot().getId());
+        line.setCatalogProductId(parent);
+        line.setCommercialDescription(description);
+        line.setQuantity(a.quantity());
+        line.setUnitPrice(price);
+        line.setUnitCost(a.lot().getUnitCost());
+        line.setLineTotal(a.quantity().multiply(price).setScale(Quantities.SCALE, RoundingMode.HALF_UP));
+        order.addLine(line);
+        return line;
+    }
+
+    void allocateMerchandise(SalesOrder order, List<ServiceOrders.Item> items) {
+        var wanted = new TreeMap<Long, BigDecimal>();
+        var selected = new java.util.HashMap<Long, ServiceOrders.Item>();
+        var catalogue = products.byIds(order.getCompanyId(),items.stream().map(ServiceOrders.Item::variantId).toList());
+        for (var item : items) {
+            var product = catalogue.get(item.variantId());
+            if (product==null || !"PHYSICAL".equals(product.getProductType()) || !product.isActive()
+                    || !product.isOnline() || product.getSalePrice().signum()<=0
+                    || selected.put(item.variantId(),item)!=null)
+                throw new BusinessRuleException("Select each eligible physical item once");
+            wanted.put(item.variantId(),Quantities.forProduct(product,item.quantity()));
+        }
+        var lots=tryBranch(order.getCompanyId(),order.getBranchId(),wanted)
+                .orElseThrow(() -> new BusinessRuleException("Not enough available stock at this location"));
+        for (var lot : lots) {
+            var item=selected.get(lot.productId());
+            addPhysical(order,lot,item.price(),catalogue.get(lot.productId()).getParentId(),item.description());
+        }
     }
 
     void assignReference(SalesOrder order) {
@@ -107,16 +143,7 @@ class OrderAssembly {
         BigDecimal subtotal = BigDecimal.ZERO;
         for (Allocation a : allocations) {
             BigDecimal price = catalogue.get(a.productId()).getSalePrice().setScale(Quantities.SCALE, RoundingMode.HALF_UP);
-            OrderLine line = new OrderLine();
-            line.setCompanyId(company.id());
-            line.setBranchId(branchId);
-            line.setProductId(a.productId());
-            line.setStockId(a.lot().getId());
-            line.setQuantity(a.quantity());
-            line.setUnitPrice(price);
-            line.setUnitCost(a.lot().getUnitCost());
-            line.setLineTotal(a.quantity().multiply(price).setScale(Quantities.SCALE, RoundingMode.HALF_UP));
-            order.addLine(line);
+            OrderLine line = addPhysical(order,a,price,catalogue.get(a.productId()).getParentId(),catalogue.get(a.productId()).getName());
             subtotal = subtotal.add(line.getLineTotal());
         }
         var amounts = SaleAmounts.of(subtotal, company);

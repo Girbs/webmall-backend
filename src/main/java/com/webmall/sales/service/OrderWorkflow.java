@@ -108,6 +108,8 @@ public class OrderWorkflow {
         sellers.requireBranchPermission(ORDER_MANAGE,order.getBranchId());
         String stage=order.getStage();
         check(stage!=null,"This order uses the original fulfillment workflow.");
+        if (!"SALE".equals(order.getOrderType()) && !java.util.Set.of("MESSAGE","RESOLVE").contains(action.action()))
+            throw new BusinessRuleException("Use service actions for this order");
         String stale="Order status changed. Refresh the order.";
         switch(action.action()) {
             case "MESSAGE" -> activity.record(order,"SELLER_MESSAGE",required(action),true,false);

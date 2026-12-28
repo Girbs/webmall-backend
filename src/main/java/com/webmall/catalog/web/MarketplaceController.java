@@ -15,8 +15,8 @@ import com.webmall.catalog.service.VariantCatalog.Spec;
 import com.webmall.catalog.service.ProductImages;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
-import static com.webmall.company.api.CompanyLookup.ONLINE_SELLER;
-import static com.webmall.company.api.CompanyLookup.SELLER_KEY;
+import static com.webmall.company.api.CompanyLookup.*;
+
 
 /** Only public projections leave this boundary. A product has one unit and one price across its lots. */
 @RestController
@@ -66,12 +66,20 @@ public class MarketplaceController {
             """ + SELLER_KEY + " as slug " + CATALOG;
 
     public record Seller(String slug, String merchant, String logoUrl, String tagline, String slogan, String description,
-                         String website, String country, String cities, String businessCategory, String brandColor, String bannerKey) {}
+                         String website, String country, String cities, String businessCategory, String brandColor, String bannerKey, boolean shopping, String publicEmail, String publicPhone, String whatsapp, String portfolioUrl, boolean serviceRequests, boolean scheduling, boolean verified) {}
     public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}
 
     private static final String RETAIL = "status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>''";
     private static final String SELLERS = "select " + SELLER_KEY + """
              as slug,c.display_name as merchant,c.country,c.business_category,
+             case when c.storefront_published then c.public_email end as public_email,
+             case when c.storefront_published then c.public_phone end as public_phone,
+             case when c.storefront_published then c.whatsapp end as whatsapp,
+             case when c.storefront_published then c.portfolio_url end as portfolio_url,
+             (c.sells_online and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='COMMERCE')) as shopping,
+             (c.offers_services and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SERVICES')
+                and exists(select 1 from branch b where b.company_id=c.id and b.status='ACTIVE')) as service_requests,
+             exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SCHEDULING') as scheduling,c.verified,
              case when c.storefront_published then c.brand_color end as brand_color,
              case when c.storefront_published then c.banner_key end as banner_key,
              case when c.storefront_published then case when c.logo_key is not null then c.logo_key
@@ -82,10 +90,11 @@ public class MarketplaceController {
              case when c.storefront_published then c.website end as website,
              (select string_agg(distinct trim(city), ', ' order by trim(city)) from branch
               where company_id=c.id and
-            """ + RETAIL + ") as cities from company c where " + ONLINE_SELLER;
+            """ + RETAIL + ") as cities from company c where " + DIRECTORY;
 
     @GetMapping("/sellers")
-    public Directory sellers(@RequestParam(defaultValue="") @Size(max=120) String q,
+    public Directory sellers(@RequestParam(defaultValue="") @Pattern(regexp="|SERVICES|ENTERTAINMENT") String area,
+                             @RequestParam(defaultValue="") @Size(max=120) String q,
                              @RequestParam(defaultValue="relevance") @Pattern(regexp="relevance|az|za") String sort,
                              @RequestParam(defaultValue="") @Size(max=120) String city,
                              @RequestParam(defaultValue="") @Size(max=30) String category,
@@ -101,9 +110,17 @@ public class MarketplaceController {
                        or position(lower(:q) in lower(c.description)) > 0))
                    or exists (select 1 from branch where company_id=c.id and
                 """ + RETAIL + " and position(lower(:q) in lower(city)) > 0))"
-                + " and (:category='' or c.business_category=:category)"
+                + " and (:category='' or c.business_category=:category or exists (select 1 from company_category cc join product_category bc on bc.id=cc.category_id where cc.company_id=c.id and upper(bc.name)=:category and bc.status='ACTIVE'))"
                 + " and (:city='' or exists (select 1 from branch where company_id=c.id and "
                 + RETAIL + " and trim(city)=:city))";
+        if (!area.isEmpty()) {
+            filters += " and c.storefront_published and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='"
+                    + ("SERVICES".equals(area) ? "SERVICES" : "ENTERTAINMENT") + "')";
+            filters += "SERVICES".equals(area) ? " and c.offers_services" : """
+                    and exists(select 1 from company_category cc join product_category k on k.id=cc.category_id
+                    where cc.company_id=c.id and k.status='ACTIVE' and k.slug in ('business-entertainment','business-music'))
+                    """;
+        }
         var params = java.util.Map.of("q", q.trim(), "city", city, "category", category);
         String ordering = switch (sort) {
             case "az" -> "lower(c.display_name), c.id";
@@ -112,10 +129,10 @@ public class MarketplaceController {
         };
         var rows = db.sql(SELLERS + filters + " order by " + ordering + " limit :limit offset :offset")
                 .params(params).param("limit",size).param("offset",page*size).query(Seller.class).list().stream().map(this::branding).toList();
-        long total = db.sql("select count(*) from company c where " + ONLINE_SELLER + filters)
+        long total = db.sql("select count(*) from company c where " + DIRECTORY + filters)
                 .params(params).query(Long.class).single();
         var cities = db.sql("select distinct trim(city) from branch where " + RETAIL
-                + " and company_id in (select c.id from company c where " + ONLINE_SELLER + ") order by 1")
+                + " and company_id in (select c.id from company c where " + DIRECTORY + ") order by 1")
                 .query(String.class).list();
         return new Directory(rows, (long)(page+1)*size < total, total, cities);
     }
@@ -124,13 +141,14 @@ public class MarketplaceController {
         String logo = s.logoUrl();
         if (logo != null && logo.startsWith("merchants/")) logo = storage.url(logo);
         return new Seller(s.slug(), s.merchant(), logo, s.tagline(), s.slogan(), s.description(), s.website(),
-                s.country(), s.cities(), s.businessCategory(), s.brandColor(), StorefrontBanner.identifier(s.bannerKey()));
+                s.country(), s.cities(), s.businessCategory(), s.brandColor(), StorefrontBanner.identifier(s.bannerKey()),
+                s.shopping(), s.publicEmail(), s.publicPhone(), s.whatsapp(), s.portfolioUrl(),s.serviceRequests(),s.scheduling(),s.verified());
     }
 
     @GetMapping("/sellers/{slug}/banner/{key}")
     public org.springframework.http.ResponseEntity<Void> banner(@PathVariable @Size(max=80) String slug,
                                                                @PathVariable @Size(max=36) String key) {
-        String path = db.sql("select c.banner_key from company c where " + ONLINE_SELLER
+        String path = db.sql("select c.banner_key from company c where " + DIRECTORY
                 + " and c.storefront_published and c.banner_key is not null and " + SELLER_KEY + "=:slug")
                 .param("slug",slug).query(String.class).optional()
                 .filter(value -> key.equals(StorefrontBanner.identifier(value)))

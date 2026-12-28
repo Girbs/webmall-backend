@@ -29,13 +29,15 @@ public final class CatalogDtos {
             Boolean online, Boolean inStore,
             @Size(max = 1024) @Pattern(regexp = "https://[a-zA-Z0-9.-]+/[^\\s]*") String imageUrl,
             RecordStatus status,
-            Long version) {
+            @Pattern(regexp="PHYSICAL|SERVICE|DIGITAL") String productType,
+            @Pattern(regexp="UNIT|FIXED|HOURLY|DAILY|QUOTE") String pricingModel,
+            Boolean bookingRequired, Long version) {
     }
 
     public record ProductView(Long id, String sku, String name, String description, String brand, String barcode, Long categoryId,
                               UnitOfMeasure unit, BigDecimal salePrice, boolean online, boolean inStore, String imageUrl,
                               RecordStatus status, Instant updatedAt,
-                              Long version, String tracking, boolean varied) {
+                              Long version, String tracking, boolean varied, String productType, String pricingModel, boolean bookingRequired) {
     }
 
     public record SupplierRequest(

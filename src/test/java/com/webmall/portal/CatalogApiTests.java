@@ -27,7 +27,7 @@ class CatalogApiTests extends PortalApiTestSupport {
         Integer old = jdbc.queryForObject(
                 "select count(*) from information_schema.tables where lower(table_name) = 'catalog_category'", Integer.class);
         assertThat(old).isZero();
-        Integer rows = jdbc.queryForObject("select count(*) from product_category", Integer.class);
+        Integer rows = jdbc.queryForObject("select count(*) from product_category where category_type='PRODUCT'", Integer.class);
         assertThat(rows).isGreaterThan(6);
         JsonNode categories = fetch("/me/product-categories", OWNER);
         assertThat(categories).hasSize(rows);

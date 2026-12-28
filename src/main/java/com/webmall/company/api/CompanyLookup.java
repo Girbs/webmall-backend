@@ -7,7 +7,11 @@ package com.webmall.company.api;
 public interface CompanyLookup {
 
     // Publication controls branding, not the address of an eligible online seller.
-    String ONLINE_SELLER = "c.status='ACTIVE' and c.sells_online";
+    String COMMERCE = "exists (select 1 from company_feature cf where cf.company_id=c.id and cf.code='COMMERCE')";
+    String ONLINE_SELLER = "c.status='ACTIVE' and c.sells_online and " + COMMERCE;
+    String DIRECTORY = "c.status='ACTIVE' and ((c.sells_online and " + COMMERCE + ") or "
+            + "(c.directory_visible and c.storefront_published and exists (select 1 from company_feature cf where cf.company_id=c.id and cf.code='PRESENCE')))";
+    boolean licensed(long companyId, String feature);
     String SELLER_KEY = "c.storefront_slug";
 
     Long storefrontId(String slug);

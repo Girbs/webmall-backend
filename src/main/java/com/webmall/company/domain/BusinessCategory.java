@@ -7,5 +7,6 @@ public enum BusinessCategory {
     WHOLESALE,
     SERVICES,
     EVENTS,
+    ENTERTAINMENT, MUSIC, EDUCATION,
     MIXED
 }

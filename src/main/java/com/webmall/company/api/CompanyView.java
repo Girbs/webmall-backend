@@ -13,7 +13,8 @@ public record CompanyView(Long id, String legalName, String displayName, Merchan
                            String email, String phone, String website, String country, String currency,
                            String timezone, boolean pricesIncludeTax, BigDecimal defaultTaxRate,
                            boolean sellsOnline, boolean sellsInStore, boolean offersServices,
-                           String storefrontSlug, boolean storefrontPublished, String tagline, String slogan,
+                           String storefrontSlug, boolean storefrontPublished, boolean directoryVisible, String tagline, String slogan,
                            String description, String logoUrl, String bannerKey, boolean hasLogo, String brandColor, CompanyStatus status,
-                           Instant createdAt, Instant updatedAt, Long version) {
+                           String publicEmail, String publicPhone, String whatsapp, String portfolioUrl, Instant publishedAt,
+                           Instant createdAt, Instant updatedAt, java.util.List<String> secondaryCategories, Long version) {
 }

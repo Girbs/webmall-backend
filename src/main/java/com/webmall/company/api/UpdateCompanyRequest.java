@@ -1,7 +1,6 @@
 package com.webmall.company.api;
 
 import com.webmall.company.domain.BusinessCategory;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
@@ -31,7 +30,7 @@ public record UpdateCompanyRequest(
         boolean offersServices,
         @Pattern(regexp = "[a-z0-9]+(-[a-z0-9]+)*", message = "use lowercase letters, digits and hyphens")
         @Size(max = 80) String storefrontSlug,
-        boolean storefrontPublished,
+        boolean storefrontPublished, boolean directoryVisible,
         @Size(max = 200) String tagline,
         @Size(max = 200) String slogan,
         @Size(max = 2000) String description,
@@ -39,10 +38,10 @@ public record UpdateCompanyRequest(
         @Size(max = 700000) String bannerImage,
         @Size(max = 700000) String logoImage,
         @Pattern(regexp = "#[0-9a-fA-F]{6}", message = "must look like #f97717") String brandColor,
+        @Email @Size(max=254) String publicEmail,
+        @Size(max=40) @Pattern(regexp="[+0-9() .-]*") String publicPhone,
+        @Pattern(regexp="[1-9][0-9]{6,14}") String whatsapp,
+        @Size(max=500) @Pattern(regexp="https://[^\\s]+") String portfolioUrl,
+        java.util.Set<@NotNull BusinessCategory> secondaryCategories,
         @NotNull Long version) {
-
-    @AssertTrue(message = "select at least one sales channel")
-    public boolean isAnyChannelSelected() {
-        return sellsOnline || sellsInStore || offersServices;
-    }
 }

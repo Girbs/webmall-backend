@@ -48,7 +48,7 @@ public class ProductService implements ProductLookup {
     @Transactional(readOnly = true)
     public List<ProductView> list() {
         CompanyContext ctx = accessPolicy.requirePermission(Permission.PRODUCT_VIEW);
-        return products.findByCompanyIdOrderByNameAsc(ctx.companyId()).stream().map(ProductService::toView).toList();
+        return products.findByCompanyIdOrderByNameAsc(ctx.companyId()).stream().filter(p -> !p.isInternalService()).map(ProductService::toView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -146,7 +146,7 @@ public class ProductService implements ProductLookup {
     @Transactional(readOnly=true)
     public List<ProductView> options() {
         var ctx = accessPolicy.requirePermission(Permission.PRODUCT_VIEW);
-        return operational(ctx.companyId(),null).stream().map(ProductService::toView).toList();
+        return operational(ctx.companyId(),null).stream().filter(p -> !p.isInternalService()).map(ProductService::toView).toList();
     }
 
     @Override
@@ -173,6 +173,10 @@ public class ProductService implements ProductLookup {
         return q.query((rs,i) -> {
             Product item = new Product();
             item.setCompanyId(company);
+            item.setInternalService(rs.getBoolean("internal_service"));
+            item.setProductType(rs.getString("product_type"));
+            item.setPricingModel(rs.getString("pricing_model"));
+            item.setBookingRequired(rs.getBoolean("booking_required"));
             item.setParentId(rs.getLong("id"));
             item.setCatalogUpdatedAt(rs.getTimestamp("updated_at").toInstant());
             item.setId(rs.getLong("item_id"));
@@ -191,12 +195,33 @@ public class ProductService implements ProductLookup {
         }).list();
     }
 
+    @Override
+    @Transactional
+    public long directService(long company) {
+        db.sql("select id from company where id=? for update").param(company).query(Long.class).single();
+        var existing = db.sql("select id from product where company_id=? and internal_service")
+                .param(company).query(Long.class).optional();
+        if (existing.isPresent()) return existing.get();
+        var service = new Product();
+        service.setCompanyId(company);
+        service.setName("Professional engagement");
+        service.setSku("WM-" + java.util.UUID.randomUUID());
+        service.setProductType("SERVICE");
+        service.setPricingModel("QUOTE");
+        service.setInStore(false);
+        service.setInternalService(true);
+        products.saveAndFlush(service);
+        db.sql("insert into product_variant(id,product_id,combination,label,sku) values (?,?,'default','',?)")
+                .params(service.getId(),service.getId(),service.getSku()).update();
+        return service.getId();
+    }
+
     private Product load(Long companyId, Long id) {
-        return products.findByIdAndCompanyId(id, companyId).orElseThrow(() -> new NotFoundException("Product", id));
+        return products.findByIdAndCompanyId(id, companyId).filter(p -> !p.isInternalService()).orElseThrow(() -> new NotFoundException("Product", id));
     }
 
     private void apply(Product product, ProductRequest request) {
-        if (request.categoryId() != null && !categories.existsById(request.categoryId())) {
+        if (request.categoryId() != null && !categories.existsByIdAndCategoryType(request.categoryId(), "PRODUCT")) {
             throw new BusinessRuleException("Category " + request.categoryId() + " does not exist");
         }
         if (request.online() != null) product.setOnline(request.online());
@@ -204,6 +229,21 @@ public class ProductService implements ProductLookup {
         product.setImageUrl(blank(request.imageUrl()));
         product.setName(request.name().trim());
         product.setDescription(blank(request.description()));
+        if (request.productType()!=null) {
+            if (product.getId()!=null && !product.getProductType().equals(request.productType()))
+                throw new BusinessRuleException("Product type cannot change after creation");
+            product.setProductType(request.productType());
+        }
+        if (request.pricingModel()!=null) product.setPricingModel(request.pricingModel());
+        if (request.bookingRequired()!=null) product.setBookingRequired(request.bookingRequired());
+        if (!"SERVICE".equals(product.getProductType()) && (product.isBookingRequired()
+                || !java.util.Set.of("FIXED","UNIT").contains(product.getPricingModel())))
+            throw new BusinessRuleException("Only services support scheduling and time or quote pricing");
+        var features = db.sql("select code from company_feature where company_id=?").param(product.getCompanyId()).query(String.class).list();
+        if (!features.contains("SERVICE".equals(product.getProductType()) ? "SERVICES" : "COMMERCE"))
+            throw new BusinessRuleException("Product type is unavailable for this license");
+        if (product.isBookingRequired() && !features.contains("SCHEDULING"))
+            throw new BusinessRuleException("Scheduling license required");
         product.setBrand(blank(request.brand()));
         product.setBarcode(blank(request.barcode()));
         product.setCategoryId(request.categoryId());
@@ -215,7 +255,7 @@ public class ProductService implements ProductLookup {
     static ProductView toView(Product p) {
         return new ProductView(p.getId(), p.getSku(), p.getName(), p.getDescription(), p.getBrand(), p.getBarcode(),
                 p.getCategoryId(), p.getUnit(), p.getSalePrice(), p.isOnline(), p.isInStore(),
-                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion(),p.getTracking(),p.isVaried());
+                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion(),p.getTracking(),p.isVaried(),p.getProductType(),p.getPricingModel(),p.isBookingRequired());
     }
 
     private static String blank(String value) {

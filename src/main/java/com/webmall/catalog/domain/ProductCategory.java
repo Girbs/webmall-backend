@@ -22,6 +22,9 @@ public class ProductCategory extends AuditableEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(nullable = false, length = 12)
+    private String categoryType = "PRODUCT";
+
     @Column(name = "parent_id")
     private Long parentId;
 

@@ -25,7 +25,7 @@ public class ProductCategoryService {
     @Transactional(readOnly = true)
     public List<CategoryView> list() {
         accessPolicy.requirePermission(Permission.PRODUCT_VIEW);
-        return categories.findAllByOrderBySortOrderAscNameAsc().stream()
+        return categories.findAllByCategoryTypeOrderBySortOrderAscNameAsc("PRODUCT").stream()
                 .filter(c -> c.getStatus() == RecordStatus.ACTIVE)
                 .map(c -> new CategoryView(c.getId(), c.getParentId(), c.getName(), c.getSlug(), c.getSortOrder()))
                 .toList();

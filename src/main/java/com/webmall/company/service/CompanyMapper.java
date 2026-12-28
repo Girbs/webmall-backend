@@ -9,14 +9,14 @@ final class CompanyMapper {
     private CompanyMapper() {
     }
 
-    static CompanyView toView(Company m) {
+    static CompanyView toView(Company m, java.util.List<String> secondary) {
         return new CompanyView(m.getId(), m.getLegalName(), m.getDisplayName(), m.getMerchantType(),
                 m.getBusinessCategory(), m.getRegistrationNumber(), m.getTaxId(), m.getEmail(), m.getPhone(),
                 m.getWebsite(), m.getCountry(), m.getCurrency(), m.getTimezone(), m.isPricesIncludeTax(),
                 m.getDefaultTaxRate(), m.isSellsOnline(), m.isSellsInStore(), m.isOffersServices(),
-                m.getStorefrontSlug(), m.isStorefrontPublished(), m.getTagline(), m.getSlogan(), m.getDescription(),
-                m.getLogoUrl(), StorefrontBanner.identifier(m.getBannerKey()), m.getLogoKey() != null, m.getBrandColor(), m.getStatus(), m.getCreatedAt(), m.getUpdatedAt(),
-                m.getVersion());
+                m.getStorefrontSlug(), m.isStorefrontPublished(), m.isDirectoryVisible(), m.getTagline(), m.getSlogan(), m.getDescription(),
+                m.getLogoUrl(), StorefrontBanner.identifier(m.getBannerKey()), m.getLogoKey() != null, m.getBrandColor(), m.getStatus(), m.getPublicEmail(), m.getPublicPhone(), m.getWhatsapp(), m.getPortfolioUrl(), m.getPublishedAt(), m.getCreatedAt(), m.getUpdatedAt(),
+                secondary, m.getVersion());
     }
 
     static String blankToNull(String value) {
@@ -41,6 +41,12 @@ final class CompanyMapper {
         company.setSellsInStore(request.sellsInStore());
         company.setOffersServices(request.offersServices());
         company.setStorefrontSlug(slug);
+        company.setPublicEmail(blankToNull(request.publicEmail()));
+        company.setPublicPhone(blankToNull(request.publicPhone()));
+        company.setWhatsapp(blankToNull(request.whatsapp()));
+        company.setPortfolioUrl(blankToNull(request.portfolioUrl()));
+        if (request.storefrontPublished() && company.getPublishedAt() == null) company.setPublishedAt(java.time.Instant.now());
+        company.setDirectoryVisible(request.directoryVisible());
         company.setStorefrontPublished(request.storefrontPublished());
         company.setTagline(blankToNull(request.tagline()));
         if (request.slogan() != null) company.setSlogan(blankToNull(request.slogan()));
