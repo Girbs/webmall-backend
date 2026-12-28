@@ -86,6 +86,7 @@ public class MarketplaceController {
 
     @GetMapping("/sellers")
     public Directory sellers(@RequestParam(defaultValue="") @Size(max=120) String q,
+                             @RequestParam(defaultValue="relevance") @Pattern(regexp="relevance|az|za") String sort,
                              @RequestParam(defaultValue="") @Size(max=120) String city,
                              @RequestParam(defaultValue="") @Size(max=30) String category,
                              @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
@@ -104,7 +105,12 @@ public class MarketplaceController {
                 + " and (:city='' or exists (select 1 from branch where company_id=c.id and "
                 + RETAIL + " and trim(city)=:city))";
         var params = java.util.Map.of("q", q.trim(), "city", city, "category", category);
-        var rows = db.sql(SELLERS + filters + " order by case when lower(c.display_name)=lower(:q) then 0 when position(lower(:q) in lower(c.display_name)) > 0 then 1 else 2 end,c.display_name,c.id limit :limit offset :offset")
+        String ordering = switch (sort) {
+            case "az" -> "lower(c.display_name), c.id";
+            case "za" -> "lower(c.display_name) desc, c.id";
+            default -> "case when lower(c.display_name)=lower(:q) then 0 when position(lower(:q) in lower(c.display_name)) > 0 then 1 else 2 end,c.display_name,c.id";
+        };
+        var rows = db.sql(SELLERS + filters + " order by " + ordering + " limit :limit offset :offset")
                 .params(params).param("limit",size).param("offset",page*size).query(Seller.class).list().stream().map(this::branding).toList();
         long total = db.sql("select count(*) from company c where " + ONLINE_SELLER + filters)
                 .params(params).query(Long.class).single();
