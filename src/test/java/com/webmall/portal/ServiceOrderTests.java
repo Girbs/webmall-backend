@@ -8,6 +8,36 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Transactional
 class ServiceOrderTests extends OrderTestSupport {
+    @org.springframework.boot.test.mock.mockito.MockBean com.webmall.shared.media.MediaStorage storage;
+
+    @Test void uploadedPhotoIsStoredByKeyAndPreservedOnEdit() throws Exception {
+        long company=companyId(OWNER);
+        jdbc.update("insert into company_license(company_id,license_id,status) select ?,id,'ACTIVE' from license where code='EVENTS'",company);
+        org.mockito.Mockito.when(storage.enabled()).thenReturn(true);
+        String path=BASE+"/me/events";
+        String body="""
+            {"name":"Concert","category":"Music","description":"Live","venue":"Hall","zone":"UTC",
+             "starts":"2099-01-01T10:00:00Z","ends":"2099-01-01T12:00:00Z","mode":"INFO","capacity":1,
+             "imageData":%s,"tiers":[]}
+            """;
+        var bytes=new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(32,16,1),"jpg",bytes);
+        String data=json.writeValueAsString(java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()));
+        String id=mvc.perform(as(post(path),OWNER,body.formatted(data))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String key=jdbc.queryForObject("select image from business_event where id=?",String.class,Long.valueOf(id));
+        assertThat(key).startsWith("merchants/"+company+"/events/"+id+"/").endsWith(".jpg");
+        org.mockito.Mockito.verify(storage).verify(org.mockito.Mockito.eq(key),org.mockito.Mockito.any(byte[].class));
+        org.mockito.Mockito.when(storage.url(key)).thenReturn("https://cdn.example.test/photo.jpg");
+        String edit=path+"/"+id+"?revision=";
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(edit+0),OWNER,body.formatted("null")))
+                .andExpect(status().isOk());
+        assertThat(fetch("/me/events",OWNER).at("/0/image").asText()).isEqualTo("https://cdn.example.test/photo.jpg");
+        mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(edit+1),OWNER,body.formatted("\"\"")))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select image from business_event where id=?",String.class,Long.valueOf(id))).isNull();
+    }
+
     @Test void invalidEventIdentifiesDatesAndTicketPrice() throws Exception {
         String response=mvc.perform(as(post(BASE+"/me/events"),OWNER,"""
             {"name":"Concert","category":"Music","description":"Live","venue":"Hall","zone":"UTC",

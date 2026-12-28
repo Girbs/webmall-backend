@@ -4,6 +4,10 @@ import com.webmall.company.api.CompanyLookup;
 import com.webmall.sales.repository.PaymentRepository;
 import com.webmall.shared.exception.BusinessRuleException;
 import com.webmall.shared.security.*;
+import com.webmall.shared.media.MediaStorage;
+import com.webmall.shared.media.ImageProcessor;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +25,8 @@ import java.util.*;
 @RequiredArgsConstructor
 @Transactional
 public class BusinessEvents {
+    private final MediaStorage storage;
+    private final ImageProcessor images;
     private final JdbcClient db;
     private final AccessPolicy access;
     private final CustomerAccessPolicy customers;
@@ -31,7 +37,7 @@ public class BusinessEvents {
     public record Tier(@NotBlank @Size(max=80) String name,
                        @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal price) {}
     public record Create(@NotBlank @Size(max=150) String name, @NotBlank @Size(max=2000) String description,
-        @NotBlank @Size(max=80) String category, @Size(max=1000) String image, @NotBlank @Size(max=250) String venue,
+        @NotBlank @Size(max=80) String category, @Size(max=700000) String imageData, @NotBlank @Size(max=250) String venue,
         @NotBlank @Size(max=80) String zone, @NotNull @Future(message="Choose a start date and time in the future.") Instant starts, @NotNull Instant ends,
         @Positive int capacity, @NotNull @Pattern(regexp="INFO|EXTERNAL|FREE|PAID") String mode,
         @Size(max=1000) String externalUrl, boolean restricted, @NotNull @Size(max=20) List<@Valid @NotNull Tier> tiers) {}
@@ -97,7 +103,7 @@ public class BusinessEvents {
     private long save(long company,Create e,Long editing,long revision) {
         check(ZoneId.getAvailableZoneIds().contains(e.zone()),"Unrecognized event time zone");
         check(e.ends().isAfter(e.starts()),"End date and time must be after the start.");
-        check(e.image()==null || https(e.image()),"Use an HTTPS image");
+
         check(!e.mode().equals("EXTERNAL") || e.externalUrl()!=null && https(e.externalUrl()),"Enter an HTTPS registration link");
         boolean paid=e.mode().equals("PAID");
         check(!paid || companies.licensed(company,"FINANCE"),"Paid events require Finance");
@@ -105,19 +111,62 @@ public class BusinessEvents {
                 "Provide unique ticket types for paid events only");
         if (editing!=null) {
             update(company,editing,revision,e);
+            savePhoto(company,editing,e.imageData());
             return editing;
         }
         var keys=new GeneratedKeyHolder();
         db.sql("""
             insert into business_event(company_id,name,description,category,image,venue,zone,starts,ends,capacity,currency,mode,external_url,private_key)
             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            """).params(company,e.name(),e.description(),e.category(),e.image(),e.venue(),e.zone(),
+            """).params(company,e.name(),e.description(),e.category(),null,e.venue(),e.zone(),
                 java.sql.Timestamp.from(e.starts()),java.sql.Timestamp.from(e.ends()),e.capacity(),companies.getView(company).currency(),
                 e.mode(),e.mode().equals("EXTERNAL")?e.externalUrl():null,e.restricted()?UUID.randomUUID().toString():null)
                 .update(keys,"id");
         long id=keys.getKey().longValue();
         insertTiers(id,e);
+        savePhoto(company,id,e.imageData());
         return id;
+    }
+
+    private String photoUrl(String image) {
+        if (image == null || https(image)) return image;
+        return storage.enabled() && image.startsWith("merchants/") ? storage.url(image) : null;
+    }
+
+    // Null preserves the saved image. An empty string explicitly removes it.
+    private void savePhoto(long company,long id,String data) {
+        if (data == null) return;
+        String prefix = "merchants/" + company + "/events/" + id + "/";
+        String old = db.sql("select coalesce(image,'') from business_event where company_id=? and id=?")
+                .params(company,id).query(String.class).single();
+        String next = data.isEmpty() ? null : prefix + UUID.randomUUID() + ".jpg";
+        if (next != null || old.startsWith(prefix)) check(storage.enabled(),"Event image storage is unavailable.");
+        byte[] jpeg = null;
+        if (next != null) {
+            byte[] input;
+            try {
+                input = Base64.getDecoder().decode(data);
+            } catch (IllegalArgumentException invalid) {
+                throw new BusinessRuleException("Choose a valid event image.");
+            }
+            jpeg = images.process(new java.io.ByteArrayInputStream(input),"image/jpeg",input.length).bytes();
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCompletion(int status) {
+                String retired = status == STATUS_COMMITTED ? old : status == STATUS_ROLLED_BACK ? next : null;
+                if (retired == null || !retired.startsWith(prefix)) return;
+                try {
+                    storage.remove(retired);
+                } catch (RuntimeException failure) {
+                    org.slf4j.LoggerFactory.getLogger(BusinessEvents.class).warn("Photo cleanup needed for event {}",id);
+                }
+            }
+        });
+        if (next != null) {
+            storage.put(next,jpeg,"image/jpeg");
+            storage.verify(next,jpeg);
+        }
+        db.sql("update business_event set image=? where company_id=? and id=?").params(next,company,id).update();
     }
 
     private void insertTiers(long id,Create e) {
@@ -155,11 +204,11 @@ public class BusinessEvents {
             insertTiers(id,e);
         }
         db.sql("""
-            update business_event set name=?,description=?,category=?,image=?,venue=?,starts=?,ends=?,
+            update business_event set name=?,description=?,category=?,venue=?,starts=?,ends=?,
                 capacity=?,mode=?,external_url=?,revision=revision+1,
                 private_key=case when ? then coalesce(private_key,?) else null end
             where id=? and company_id=?
-            """).params(e.name(),e.description(),e.category(),e.image(),e.venue(),
+            """).params(e.name(),e.description(),e.category(),e.venue(),
                 java.sql.Timestamp.from(e.starts()),java.sql.Timestamp.from(e.ends()),e.capacity(),e.mode(),
                 e.mode().equals("EXTERNAL")?e.externalUrl():null,e.restricted(),UUID.randomUUID().toString(),id,company).update();
     }
@@ -206,7 +255,7 @@ public class BusinessEvents {
         if (company!=null) query.param(company); else query.params(slug,slug,invite);
         return query.query((r,i)-> {
             long id=r.getLong("id");
-            return new Event(id,r.getString("name"),r.getString("description"),r.getString("category"),r.getString("image"),
+            return new Event(id,r.getString("name"),r.getString("description"),r.getString("category"),photoUrl(r.getString("image")),
                 r.getString("venue"),r.getString("zone"),r.getTimestamp("starts").toInstant(),r.getTimestamp("ends").toInstant(),
                 r.getString("mode"),r.getString("external_url"),r.getString("currency"),r.getString("display_name"),
                 r.getString("storefront_slug"),r.getBoolean("published"),company==null?null:r.getString("private_key"),
