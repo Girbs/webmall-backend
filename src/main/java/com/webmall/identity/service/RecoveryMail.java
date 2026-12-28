@@ -72,6 +72,20 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                 && !origin.toLowerCase(java.util.Locale.ROOT).endsWith(".railway.internal");
     }
 
+    public void platformInvitation(String email, String token) {
+        if (!enabled()) throw new IllegalStateException("Recovery email unavailable");
+        send(email, "Reset your Webmall platform owner password",
+                "Use this single-use link within 30 minutes to choose a new platform password:\n\n"
+                + origin + "/platform/reset-password#" + token
+                + "\n\nIf you did not request this, ignore the email. Your password has not changed.");
+    }
+
+    public void platformConfirmation(String email) {
+        if (!enabled()) throw new IllegalStateException("Recovery email unavailable");
+        send(email, "Webmall platform owner password changed",
+                "Your platform password changed and previous sessions ended. If this was unexpected, contact Webmall support immediately.");
+    }
+
     public void invitation(String email, String token) {
         if (!enabled()) throw new IllegalStateException("Recovery email unavailable");
         send(email, "Reset your Webmall merchant password",

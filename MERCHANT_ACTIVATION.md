@@ -145,6 +145,8 @@ The original Opportunity trigger, DocuSign workflow, employee roles and default 
 
 ## Platform administration
 
+To recover an existing owner account, open /platform/forgot-password and enter the configured owner email. The backend requires WEBMALL_PORTAL_ORIGIN set to the public HTTPS Merchant Portal origin and the existing recovery mail provider and sender. The link expires after 30 minutes. Use the latest email and a new password of at least 15 characters. Reset invalidates previous platform sessions. Never re-enable bootstrap to change an existing password.
+
 Deploy the updated merchant portal and backend together. Open /platform on the public HTTPS portal. The owner can view all companies and branches, including inactive records. Flyway V52 adds the platform audit table. The platform session grants administrative actions without impersonating merchants. No Salesforce credential is needed for these actions.
 
 Select a company name to manage its status, verification, secondary categories and staff access. Company owners are protected from individual membership changes. Use company suspension to block merchant access. Use Assign or Manage in Licenses to set status and local start and expiry times. Leave expiry blank for ongoing access. Renew by editing the existing assignment. Effective now reflects the license window only. Company status and role permissions still apply. Refresh the merchant session to reload navigation. The company page lists the latest 100 administrative changes. Community reports are reviewed separately in the directory.

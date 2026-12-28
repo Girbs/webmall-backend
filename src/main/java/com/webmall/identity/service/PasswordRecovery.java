@@ -24,6 +24,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Locale;
+import java.util.function.Supplier;
+import com.webmall.identity.domain.User;
 import java.util.Map;
 import java.util.concurrent.*;
 
@@ -107,6 +109,50 @@ public class PasswordRecovery {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    // Bind the link to this purpose, pinned identity and current credential revision.
+    private String platformHash(User owner, String token) {
+        return AccessLinkService.hash("platform:" + owner.getId() + ":" + owner.getVersion() + ":"
+                + owner.getEmail() + ":" + token);
+    }
+
+    public void requestPlatform(String email, Supplier<User> pinnedOwner) {
+        if (!mail.enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        throttle("platform:" + email.toLowerCase(Locale.ROOT));
+        enqueue(() -> {
+            if (!reserved(email)) return;
+            User owner = pinnedOwner.get();
+            String token = token();
+            String hash = platformHash(owner, token);
+            String recipient = tx.execute(status -> storeReset(owner, hash));
+            if (recipient == null) return;
+            try {
+                mail.platformInvitation(recipient, token);
+            } catch (RuntimeException failure) {
+                db.update("update app_user set reset_hash=null, reset_expires_at=null where reset_hash=?", hash);
+                throw failure;
+            }
+        });
+    }
+
+    public void resetPlatform(User owner, String token, String password) {
+        String hash = platformHash(owner, token);
+        if (!reserved(owner.getEmail()) || db.queryForList("""
+                select id from app_user where id=? and reset_hash=? and reset_expires_at > current_timestamp
+                """, Long.class, owner.getId(), hash).isEmpty()) throw new UnauthenticatedException();
+        throttle(hash);
+        if (password.codePointCount(0, password.length()) < 15 || password.equalsIgnoreCase(owner.getEmail())
+                || encoder.matches(password, owner.getPasswordHash()))
+            throw new BusinessRuleException("Choose a different password of at least 15 characters");
+        screening.verify(password);
+        String encoded = encoder.encode(password);
+        tx.executeWithoutResult(status -> consumeReset(owner, hash, encoded));
+        try {
+            mail.platformConfirmation(owner.getEmail());
+        } catch (RuntimeException failure) {
+            LOG.error("Platform password changed but notification could not be sent.");
+        }
     }
 
     private void issue(String email) {

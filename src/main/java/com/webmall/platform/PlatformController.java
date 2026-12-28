@@ -4,6 +4,7 @@ import com.webmall.shared.security.SessionPolicy;
 import com.webmall.branch.domain.BranchType;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.identity.domain.User;
+import com.webmall.identity.service.PasswordRecovery;
 import com.webmall.identity.repository.UserRepository;
 import com.webmall.shared.domain.RecordStatus;
 import com.webmall.shared.security.UnauthenticatedException;
@@ -41,10 +42,13 @@ public class PlatformController {
 
     private final PlatformAdministration administration;
 
-    public PlatformController(PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
+    private final PasswordRecovery recovery;
+
+    public PlatformController(PasswordRecovery recovery, PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
                               @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") String ownerId,
                               @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
         this.administration = administration;
+        this.recovery = recovery;
         this.policy = policy;
         this.users = users;
         this.em = em;
@@ -62,6 +66,26 @@ public class PlatformController {
 
     public record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 1024) String password) {
         @Override public String toString() { return "Login[redacted]"; }
+    }
+
+    public record RecoveryRequest(@NotBlank @Email @Size(max=254) String email) {}
+    public record Reset(@NotBlank @jakarta.validation.constraints.Pattern(regexp="[A-Za-z0-9_-]{43}") String token,
+                        @NotBlank @Size(max=1024) String password) {
+        @Override public String toString() { return "Reset[redacted]"; }
+    }
+
+    @PostMapping(value="/forgot-password", consumes="application/json")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void forgot(HttpServletRequest request, @Valid @RequestBody RecoveryRequest body) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        recovery.requestPlatform(body.email(), this::owner);
+    }
+
+    @PostMapping(value="/reset-password", consumes="application/json")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resetPassword(HttpServletRequest request, @Valid @RequestBody Reset body) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        recovery.resetPlatform(owner(), body.token(), body.password());
     }
 
     private record Principal(long id, long version, Instant expires) implements java.io.Serializable {}

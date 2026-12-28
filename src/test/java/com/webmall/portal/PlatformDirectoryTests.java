@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {"WEBMALL_PLATFORM_OWNER_ID=1","WEBMALL_PLATFORM_OWNER_EMAIL=owner@demo.webmall.test",
         "spring.datasource.url=jdbc:h2:mem:platform;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"})
 class PlatformDirectoryTests extends PortalApiTestSupport {
+    @org.springframework.boot.test.mock.mockito.MockBean com.webmall.identity.service.RecoveryMail mail;
     @Autowired UserRepository users;
     @Autowired PasswordEncoder encoder;
     static final String ROOT = "/webmall/api/v1/platform";
@@ -76,6 +77,23 @@ class PlatformDirectoryTests extends PortalApiTestSupport {
                 .andExpect(status().isNoContent());
         assertThat(session.isInvalid()).isTrue();
         var next = login();
+        org.mockito.Mockito.when(mail.enabled()).thenReturn(true);
+        for (String email : java.util.List.of(SOLO, OWNER)) {
+            mvc.perform(post(ROOT+"/forgot-password").secure(true).contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("email",email)))).andExpect(status().isAccepted());
+        }
+        var token=org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(mail,org.mockito.Mockito.timeout(4000)).platformInvitation(org.mockito.Mockito.eq(OWNER),token.capture());
+        String replacement="new platform password for test";
+        String payload=json.writeValueAsString(java.util.Map.of("token",token.getValue(),"password",replacement));
+        mvc.perform(post(ROOT+"/reset-password").secure(true).contentType("application/json").content(payload))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(ROOT+"/reset-password").secure(true).contentType("application/json").content(payload))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(ROOT+"/directory").secure(true).session(next)).andExpect(status().isUnauthorized());
+        next=(MockHttpSession)mvc.perform(post(ROOT+"/login").secure(true).contentType("application/json")
+                .content(BODY.replace("test directory login passphrase",replacement)))
+                .andExpect(status().isNoContent()).andReturn().getRequest().getSession(false);
         owner = users.findById(1L).orElseThrow();
         owner.setStatus(RecordStatus.INACTIVE);
         users.saveAndFlush(owner);
