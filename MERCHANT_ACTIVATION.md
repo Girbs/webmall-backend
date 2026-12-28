@@ -143,9 +143,13 @@ The original Opportunity trigger, DocuSign workflow, employee roles and default 
 - `src/auth/SessionContext.js`
 - `src/index.js`
 
-## Platform owner directory
+## Platform administration
 
-Deploy the updated merchant portal and backend together. Open /platform on the public HTTPS portal. The owner can view all companies and branches, including inactive records. This session grants no merchant permissions or write access. No schema changes are needed.
+Deploy the updated merchant portal and backend together. Open /platform on the public HTTPS portal. The owner can view all companies and branches, including inactive records. Flyway V52 adds the platform audit table. The platform session grants administrative actions without impersonating merchants. No Salesforce credential is needed for these actions.
+
+Select a company name to manage its status, verification, secondary categories and staff access. Company owners are protected from individual membership changes. Use company suspension to block merchant access. Use Assign or Manage in Licenses to set status and local start and expiry times. Leave expiry blank for ongoing access. Renew by editing the existing assignment. Effective now reflects the license window only. Company status and role permissions still apply. Refresh the merchant session to reload navigation. The company page lists the latest 100 administrative changes. Community reports are reviewed separately in the directory.
+
+Before rollout, verify the pinned ID and email belong exclusively to the platform operator. Disable any legacy Salesforce license or governance flows. Existing onboarding stays separate.
 
 1. Use a dedicated, unused owner address. On one backend instance set WEBMALL_PLATFORM_OWNER_EMAIL and set WEBMALL_PLATFORM_BOOTSTRAP_PASSWORD via the secret manager to a unique password from a password manager (15 or more characters). Leave WEBMALL_PLATFORM_OWNER_ID unset. Keep the password in the password manager. Start once against the intended persistent database. The runner screens the password, stores an Argon2 hash and logs the numeric ID. It refuses to overwrite existing accounts. If startup restarts after creation, check the original log before retrying.
 2. Remove WEBMALL_PLATFORM_BOOTSTRAP_PASSWORD. Set WEBMALL_PLATFORM_OWNER_ID to that numeric ID, retain the email, and restart the backend. Verify the ID belongs to the dedicated account before pinning it. Removing the ID and restarting disables owner access.

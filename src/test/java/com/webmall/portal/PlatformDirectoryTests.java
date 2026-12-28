@@ -41,6 +41,37 @@ class PlatformDirectoryTests extends PortalApiTestSupport {
         assertThat(data.get("companies").size()).isGreaterThanOrEqualTo(2);
         assertThat(data.get("branches").size()).isGreaterThanOrEqualTo(5);
         assertThat(result).doesNotContain("passwordHash","activationHash");
+        String path=ROOT+"/companies/"+data.get("companies").get(0).get("id").asLong();
+        mvc.perform(get(path).secure(true).header("X-Mock-User",OWNER)).andExpect(status().isUnauthorized());
+        var detail=json.readTree(mvc.perform(get(path).secure(true).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        mvc.perform(post(path+"/members/99999999").secure(true).session(session).contentType("application/json")
+                .content("{\"version\":0,\"status\":\"INACTIVE\"}")).andExpect(status().isConflict());
+        long version=detail.at("/company/version").asLong();
+        String body="""
+            {"version":%d,"code":"SERVICES","status":"%s","startAt":"2020-01-01T00:00:00Z","endAt":"%s"}
+            """;
+        String future="2099-01-01T00:00:00Z";
+        String first=body.formatted(version,"ACTIVE",future);
+        mvc.perform(post(path+"/licenses").secure(true).header("X-Mock-User",OWNER)
+                .contentType("application/json").content(first)).andExpect(status().isUnauthorized());
+        for (String state : java.util.List.of("ACTIVE","SUSPENDED","EXPIRED","REVOKED")) {
+            boolean expired=state.equals("EXPIRED");
+            mvc.perform(post(path+"/licenses").secure(true).session(session).contentType("application/json")
+                    .content(body.formatted(version++,expired?"ACTIVE":state,expired?"2021-01-01T00:00:00Z":future)))
+                    .andExpect(status().isOk());
+            mvc.perform(get(path).secure(true).session(session)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.licenses[?(@.code == 'SERVICES')].effective")
+                            .value(org.hamcrest.Matchers.contains(state.equals("ACTIVE"))));
+        }
+        mvc.perform(post(path+"/licenses").secure(true).session(session).contentType("application/json")
+                .content(first)).andExpect(status().isConflict());
+        mvc.perform(post(path+"/governance").secure(true).session(session).contentType("application/json").content("""
+                {"version":%d,"verified":true,"categories":["MUSIC"],"status":"SUSPENDED"}
+                """.formatted(version))).andExpect(status().isOk());
+        mvc.perform(get(path).secure(true).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.verified").value(true)).andExpect(jsonPath("$.company.status").value("SUSPENDED"))
+                .andExpect(jsonPath("$.history.length()").value(5));
         mvc.perform(post(ROOT + "/logout").secure(true).contentType("application/json").content("{}").session(session))
                 .andExpect(status().isNoContent());
         assertThat(session.isInvalid()).isTrue();

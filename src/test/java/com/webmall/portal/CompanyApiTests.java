@@ -73,31 +73,9 @@ class CompanyApiTests extends PortalApiTestSupport {
     }
 
     @Test
-    void corporateLicenseChangesAreEnforcedOnNextRequest() throws Exception {
-        String email="licensed.owner@shop.test";
-        String body=REGISTRATION.formatted("Solo","Solo Artist","licensed","false",email);
-        onboard(body);
-        String key=java.util.UUID.nameUUIDFromBytes(body.getBytes(java.nio.charset.StandardCharsets.UTF_8))
-                .toString().replace("-", "").substring(0,15);
-        assertThat(fetch("/me/session",email).get("features").toString()).contains("PRESENCE").doesNotContain("SERVICES");
-        String change="""
-            {"code":"SERVICES","status":"%s","startAt":"2020-01-01T00:00:00Z","endAt":"%s"}
-            """;
-        for (String state : java.util.List.of("ACTIVE","SUSPENDED","EXPIRED")) {
-            mvc.perform(post(BASE+"/licenses").secure(true).header("Authorization","Bearer integration-fixture-for-tests-only")
-                    .header("X-Salesforce-Account","001"+key).header("X-Salesforce-Contact","003"+key)
-                    .contentType("application/json").content(change.formatted(state.equals("EXPIRED")?"ACTIVE":state,
-                            state.equals("EXPIRED")?"2021-01-01T00:00:00Z":"2099-01-01T00:00:00Z")))
-                    .andExpect(status().isOk());
-            assertThat(fetch("/me/session",email).get("permissions").toString().contains("ORDER_MANAGE")).isEqualTo(state.equals("ACTIVE"));
-        }
-        mvc.perform(post(BASE+"/governance").secure(true).header("Authorization","Bearer integration-fixture-for-tests-only")
-                .header("X-Salesforce-Account","001"+key).header("X-Salesforce-Contact","003"+key)
-                .contentType("application/json").content("""
-                {"verified":true,"categories":["MUSIC","EDUCATION"]}
-                """)).andExpect(status().isOk());
-        assertThat(fetch("/me",email).get("secondaryCategories")).hasSize(2);
-        mvc.perform(post(BASE+"/licenses").secure(true)).andExpect(status().isUnauthorized());
+    void corporateCredentialCannotGrantLicenses() throws Exception {
+        mvc.perform(post(BASE+"/licenses").secure(true).header("Authorization","Bearer integration-fixture-for-tests-only")
+                .contentType("application/json").content("{}")).andExpect(status().is4xxClientError());
     }
 
     @Test

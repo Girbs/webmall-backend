@@ -25,7 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.List;
 
-/** Read-only platform directory. Never grants a tenant context or accepts a merchant session. */
+/** Platform administration. Never grants a tenant context or accepts a merchant session. */
 @RestController
 @RequestMapping("/webmall/api/v1/platform")
 public class PlatformController {
@@ -39,9 +39,12 @@ public class PlatformController {
 
     private final SessionPolicy policy;
 
-    public PlatformController(SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
+    private final PlatformAdministration administration;
+
+    public PlatformController(PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
                               @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") String ownerId,
                               @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
+        this.administration = administration;
         this.policy = policy;
         this.users = users;
         this.em = em;
@@ -124,6 +127,33 @@ public class PlatformController {
     public SessionPolicy.Window activity(HttpServletRequest request) {
         authenticatedOwner(request);
         return policy.activity(request.getSession(false), "platform");
+    }
+
+    @GetMapping("/companies/{id}")
+    public PlatformAdministration.Detail detail(@PathVariable long id, HttpServletRequest request) {
+        authenticatedOwner(request);
+        return administration.detail(id);
+    }
+
+    @PostMapping(value="/companies/{id}/licenses", consumes="application/json")
+    public void license(@PathVariable long id, @Valid @RequestBody PlatformAdministration.Assignment change,
+                        HttpServletRequest request) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        administration.assign(authenticatedOwner(request).getId(), id, change);
+    }
+
+    @PostMapping(value="/companies/{id}/governance", consumes="application/json")
+    public void govern(@PathVariable long id, @Valid @RequestBody PlatformAdministration.Settings change,
+                       HttpServletRequest request) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        administration.govern(authenticatedOwner(request).getId(), id, change);
+    }
+
+    @PostMapping(value="/companies/{id}/members/{member}", consumes="application/json")
+    public void membership(@PathVariable long id, @PathVariable long member,
+                           @Valid @RequestBody PlatformAdministration.Membership change, HttpServletRequest request) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        administration.membership(authenticatedOwner(request).getId(), id, member, change);
     }
 
     @GetMapping("/directory")

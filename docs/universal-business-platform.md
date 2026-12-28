@@ -46,7 +46,7 @@ All paths below are relative to `/webmall/api/v1`. Existing authentication, bran
 - `POST customers/me/orders/request` creates a REQUESTED order. Send the same requestKey UUID on retries. The server locks the customer and validates replays. Preferred dates, budget and location are included in the request notes.
 - Merchant Order Details issues a proposal through `POST merchants/me/orders/{id}/proposal`. An internal private service and default variant are created on demand for custom work. The merchant supplies the agreed scope, price, quantity, terms, expiry, optional appointment and deposit. Adding physical merchandise allocates FIFO lots at issue, with handover alongside the service. The transaction rolls back if the slot or stock is unavailable. A revision replaces a pending quote and releases the previous hold. Mixed stock quotes must be cancelled and re-requested to change reserved goods.
 - The customer order page offers a print layout for browser PDF export. `POST customers/me/orders/{id}/decision` checks ownership, revision, stage and validity. Declining cancels the order. Acceptance locks terms. Zero-deposit bookings confirm the reservation on acceptance. For scheduled deposits, recording sufficient funds through existing merchant Payments confirms both order and reservation. The merchant advances other accepted orders and completes work through `POST merchants/me/orders/{id}/advance?from=…`. The server checks the deposit and appointment end. The existing order activity records the transitions. Commercial stage, fulfillment and payment remain distinct.
-- Salesforce Flow action **Apply Webmall company changes** uses the WebmallBackend Named Credential and requires Manage_Webmall_Licenses. Send one account and owner contact pair per call. For `POST merchants/licenses` provide code, ACTIVE, SUSPENDED or REVOKED status, startAt and optional endAt. Reassign the same code to renew. For `POST merchants/governance` provide verified and the complete secondary category collection instead. Both endpoints require TLS, the existing provisioning credential and matching Salesforce identifiers. The active license view requires no Salesforce request.
+- Manage verification, classification, access and licenses through the Merchant Portal at /platform. See MERCHANT_ACTIVATION.md for setup. Flyway V52 records platform changes.
 
 ## Validation
 
@@ -58,7 +58,7 @@ All paths below are relative to `/webmall/api/v1`. Existing authentication, bran
 
 1. Back up PostgreSQL. Rehearse the upgrade on a copy containing historical orders, categories and variants. Check V49 lock duration and verify all old lines have valid parents. Avoid mixed-version writes because older servers omit the new required catalog parent. Roll back by restoring the backup with the previous server if needed.
 2. Deploy the backend with existing production authentication, Flyway, media and notification settings. Verify entitlement backfill before reopening traffic. Deploy both React builds with their existing API configuration.
-3. Rotate the pre-existing sandbox override credential in WebmallBackendService. Remove the source override after configuring Named Credential access for current onboarding. Deploy and test the Apex action and custom permission in a sandbox. Grant to corporate operators only. Configure an authorized single-record Flow with a callout transaction and a fault path. No Salesforce metadata was deployed.
+3. Rotate the pre-existing sandbox override credential in WebmallBackendService. Remove the source override after configuring Named Credential access for current onboarding.
 4. Test a presence-only individual with a public contact and private administrative email. Confirm directory appearance only after publication. License Services, Scheduling and Finance, enable services, create a resource and check working hours. Request a quote from a different customer account. Try an overlapping slot. Accept, record the deposit once and verify calendar confirmation. Repeat without scheduling and complete the consulting order.
 5. Add Commerce and Inventory, receive physical CDs, and test both ordinary retail and mixed quotes. Confirm a cancelled quote releases stock and availability. Suspend the relevant entitlement, refresh the portal and verify the protected API rejects changes. Check historical sales, messages, POS and shipment records.
 
@@ -68,7 +68,7 @@ All paths below are relative to `/webmall/api/v1`. Existing authentication, bran
 - Calendar administration currently uses company-wide management rights, a single recurring window per day set and the next 200 entries. Resource editing, branch-specific calendars, independent time slots per line, concurrency stress tests and automated recovery for partial deposits that outlive holds remain open. Review paid expirations manually before rescheduling or refunding.
 - Stored snapshots are append-only through the application. There is no separate immutable archive, signed PDF or historic revision download. Browser print is available for the current quote. New stages need a reporting audit because legacy operational reports can count a service request as a placed sale.
 - Business classification is a controlled vocabulary. Governance can assign secondary categories and verification. Arbitrary taxonomy administration, subscription packaging UI, ownership claims, expanded legal metadata, language preferences, public gallery, comprehensive locations, reviews, events, professional analytics, domain mapping and full dashboard redesign remain open. Existing Salesforce onboarding defaults still require review for non-retail organizations.
-- Test upgrades, tenant authorization under custom roles, concurrent bookings and payment reversals on staging before enabling production. The Salesforce action has not been compiled against an org. There is no claim of end-to-end production readiness.
+- Test upgrades, tenant authorization under custom roles, concurrent bookings and payment reversals on staging before enabling production.
 
 ## Changed file inventory
 
@@ -158,5 +158,4 @@ All paths below are relative to `/webmall/api/v1`. Existing authentication, bran
 ### webmall-corporate
 
 - `force-app/main/default/classes/WebmallBackendService.cls`
-- `force-app/main/default/customPermissions/Manage_Webmall_Licenses.customPermission-meta.xml`
 
