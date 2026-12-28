@@ -43,7 +43,8 @@ public class CompanyContextInterceptor implements HandlerInterceptor {
 
     private static CompanyContext licensed(CompanyContext member, java.util.Set<String> features) {
         java.util.function.Predicate<Permission> allowed = permission -> switch (permission) {
-            case PRODUCT_VIEW, PRODUCT_MANAGE, ORDER_VIEW, ORDER_MANAGE -> features.contains("COMMERCE") || features.contains("SERVICES");
+            case ORDER_VIEW, ORDER_MANAGE -> features.stream().anyMatch(java.util.Set.of("COMMERCE","SERVICES","ENTERTAINMENT","EVENTS")::contains);
+            case PRODUCT_VIEW, PRODUCT_MANAGE -> features.contains("COMMERCE") || features.contains("SERVICES");
             case SUPPLIER_VIEW, SUPPLIER_MANAGE, RECEPTION_VIEW, RECEPTION_MANAGE, INVENTORY_VIEW,
                  TRANSFER_VIEW, TRANSFER_MANAGE, STOCK_COUNT_VIEW, STOCK_COUNT_MANAGE, STOCK_ADJUSTMENT_MANAGE ->
                     features.contains("INVENTORY");

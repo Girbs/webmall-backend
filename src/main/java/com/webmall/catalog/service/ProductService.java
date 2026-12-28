@@ -235,6 +235,10 @@ public class ProductService implements ProductLookup {
             product.setProductType(request.productType());
         }
         if (request.pricingModel()!=null) product.setPricingModel(request.pricingModel());
+        if ("SERVICE".equals(product.getProductType())) {
+            product.setDurationMinutes(request.durationMinutes());
+            product.setServiceLocation(blank(request.serviceLocation()));
+        }
         if (request.bookingRequired()!=null) product.setBookingRequired(request.bookingRequired());
         if (!"SERVICE".equals(product.getProductType()) && (product.isBookingRequired()
                 || !java.util.Set.of("FIXED","UNIT").contains(product.getPricingModel())))
@@ -255,7 +259,7 @@ public class ProductService implements ProductLookup {
     static ProductView toView(Product p) {
         return new ProductView(p.getId(), p.getSku(), p.getName(), p.getDescription(), p.getBrand(), p.getBarcode(),
                 p.getCategoryId(), p.getUnit(), p.getSalePrice(), p.isOnline(), p.isInStore(),
-                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion(),p.getTracking(),p.isVaried(),p.getProductType(),p.getPricingModel(),p.isBookingRequired());
+                p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion(),p.getTracking(),p.isVaried(),p.getProductType(),p.getPricingModel(),p.isBookingRequired(),p.getDurationMinutes(),p.getServiceLocation());
     }
 
     private static String blank(String value) {

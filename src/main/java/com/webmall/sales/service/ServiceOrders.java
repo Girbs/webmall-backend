@@ -41,7 +41,7 @@ public class ServiceOrders {
     private final ObjectMapper json;
     private final ResourceCalendar calendar;
 
-    public record Inquiry(java.util.UUID requestKey, @NotBlank @Size(max=80) String slug, @NotBlank @Size(max=1000) String description) {}
+    public record Inquiry(java.util.UUID requestKey, Long serviceId, @NotBlank @Size(max=80) String slug, @NotBlank @Size(max=1000) String description) {}
     public record Item(boolean physical, @PositiveOrZero long variantId, @NotBlank @Size(max=500) String description,
                        @NotNull @Positive @Digits(integer=6,fraction=2) BigDecimal quantity,
                        @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal price) {}
@@ -59,10 +59,22 @@ public class ServiceOrders {
     @PostMapping("/customers/me/orders/request")
     public Long request(@Valid @RequestBody Inquiry data) {
         var buyer = customers.require(ORDER_PLACE);
-        var companyId = db.sql("select c.id from company c where c.storefront_slug=? and c.offers_services and "
+        var companyId = db.sql("select c.id from company c where c.storefront_slug=? and " + CompanyLookup.REQUESTS + " and "
                 + CompanyLookup.DIRECTORY).param(data.slug()).query(Long.class).optional()
                 .orElseThrow(() -> new BusinessRuleException("Business unavailable"));
-        check(companies.licensed(companyId,"SERVICES"),"Services unavailable");
+        check(companies.acceptsRequests(companyId),"Services unavailable");
+        String notes=data.description().trim();
+        if (data.serviceId()!=null) {
+            check(companies.licensed(companyId,"SERVICES"),"Service unavailable");
+            String name=db.sql("""
+                select name from product where id=? and company_id=? and online and not internal_service
+                and status='ACTIVE' and product_type='SERVICE' and (not booking_required or
+                    exists(select 1 from company_feature f where f.company_id=? and f.code='SCHEDULING'))
+                """).params(data.serviceId(),companyId,companyId).query(String.class).optional()
+                    .orElseThrow(()->new BusinessRuleException("Service unavailable"));
+            notes=name+" · "+notes;
+            check(notes.length()<=1000,"Shorten the service request");
+        }
         String reference=data.requestKey()==null ? null : "service-"+data.requestKey();
         if (reference!=null) {
             customerLookup.lockForOrdering(buyer.customerId());
@@ -70,21 +82,50 @@ public class ServiceOrders {
             if (prior.isPresent()) {
                 var existing=prior.get();
                 check(existing.getCompanyId().equals(companyId) && !"SALE".equals(existing.getOrderType())
-                        && data.description().trim().equals(existing.getNotes()),"Request identifier already used");
+                        && notes.equals(existing.getNotes()),"Request identifier already used");
                 return existing.getId();
             }
         }
+        var order = newOrder(companyId,buyer.customerId());
+        order.setClientReference(reference);
+        order.setOrderType("SERVICE");
+        order.setStage("REQUESTED");
+        order.setNotes(notes);
+        orders.saveAndFlush(order);
+        if (data.serviceId()!=null) db.sql("update sales_order set requested_service_id=? where id=?")
+                .params(data.serviceId(),order.getId()).update();
+        activity.record(order,"REQUESTED",order.getNotes(),false,true);
+        return order.getId();
+    }
+
+    public record Rating(@Min(1) @Max(5) int stars) {}
+
+    @PostMapping("/customers/me/orders/{id}/rating")
+    public void rate(@PathVariable long id,@Valid @RequestBody Rating rating) {
+        long customer=customers.require(ORDER_PLACE).customerId();
+        check(db.sql("""
+            update sales_order set business_rating=? where id=? and customer_id=?
+            and stage in ('DELIVERED','COMPLETED') and status<>'CANCELLED'
+            """).params(rating.stars(),id,customer).update()==1,"A fulfilled order is required");
+    }
+
+    @GetMapping("/marketplace/sellers/{slug}/ratings")
+    public List<Rating> ratings(@PathVariable String slug) {
+        return db.sql("""
+            select o.business_rating from sales_order o join company c on c.id=o.company_id
+            where o.business_rating is not null and o.stage in ('DELIVERED','COMPLETED') and o.status<>'CANCELLED'
+            and c.storefront_slug=? and c.storefront_published and """+" "+CompanyLookup.DIRECTORY+
+            " order by o.id desc limit 100").param(slug).query((r,i)->new Rating(r.getInt(1))).list();
+    }
+
+    private SalesOrder newOrder(long companyId, long customerId) {
         var company = companies.getView(companyId);
         var branch = branches.activeBranchIdsDefaultFirst(companyId).stream().findFirst()
                 .orElseThrow(() -> new BusinessRuleException("No active location"));
         var order = new SalesOrder();
         order.setCompanyId(companyId);
-        order.setClientReference(reference);
-        order.setCustomerId(buyer.customerId());
+        order.setCustomerId(customerId);
         order.setBranchId(branch);
-        order.setOrderType("SERVICE");
-        order.setStage("REQUESTED");
-        order.setNotes(data.description().trim());
         order.setCurrency(company.currency());
         order.setPricesIncludeTax(company.pricesIncludeTax());
         order.setTaxRate(company.defaultTaxRate());
@@ -93,8 +134,63 @@ public class ServiceOrders {
         order.setTaxTotal(BigDecimal.ZERO);
         order.setTotal(BigDecimal.ZERO);
         assembly.assignReference(order);
+        return order;
+    }
+
+    public record Purchase(@NotNull java.util.UUID requestKey, @NotNull @Positive BigDecimal price,
+                           @NotBlank String currency) {}
+
+    @PostMapping("/customers/me/services/{id}/purchase")
+    public long purchase(@PathVariable long id,@Valid @RequestBody Purchase purchase) {
+        long customer=customers.require(ORDER_PLACE).customerId();
+        customerLookup.lockForOrdering(customer);
+        String reference="fixed-"+id+"-"+purchase.requestKey().toString().replace("-","");
+        var prior=orders.findByCustomerIdAndClientReference(customer,reference);
+        if (prior.isPresent()) return prior.get().getId();
+        var company=db.sql("""
+            select p.company_id from product p join company c on c.id=p.company_id
+            join product_variant v on v.product_id=p.id and v.id=p.id
+            where p.id=? and p.product_type='SERVICE' and p.status='ACTIVE' and p.online and v.active
+              and not p.internal_service and not p.varied and not p.booking_required and p.pricing_model='FIXED'
+              and p.sale_price=? and c.currency=? and c.storefront_published and c.offers_services
+              and exists(select 1 from company_feature f where f.company_id=c.id and f.code='SERVICES')
+              and """+" "+CompanyLookup.DIRECTORY+" for update")
+            .params(id,purchase.price(),purchase.currency()).query(Long.class).optional()
+            .orElseThrow(()->new BusinessRuleException("Service or price changed. Refresh before ordering."));
+        String name=db.sql("select name from product where id=?").param(id).query(String.class).single();
+        return nonStockOrder(company,customer,name,purchase.price(),id,reference);
+    }
+
+    long ticketOrder(long companyId, long customerId, String description, BigDecimal price) {
+        return nonStockOrder(companyId,customerId,description,price,products.directService(companyId),null);
+    }
+
+    private long nonStockOrder(long companyId,long customerId,String description,BigDecimal price,long product,String reference) {
+        var company = companies.getView(companyId);
+        var order = newOrder(companyId,customerId);
+        order.setClientReference(reference);
+        order.setOrderType("SERVICE");
+        order.setStage("ACCEPTED");
+        order.setAcceptedAt(Instant.now());
+        order.setNotes(description);
+        var amounts = SaleAmounts.of(price,company);
+        order.setSubtotal(price);
+        order.setTaxTotal(amounts.tax());
+        order.setTotal(amounts.total());
+        var line = new OrderLine();
+        line.setProductId(product);
+        line.setCatalogProductId(product);
+        line.setProductType("SERVICE");
+        line.setCommercialDescription(description);
+        line.setCompanyId(companyId);
+        line.setBranchId(order.getBranchId());
+        line.setQuantity(BigDecimal.ONE);
+        line.setUnitPrice(price);
+        line.setUnitCost(BigDecimal.ZERO);
+        line.setLineTotal(price);
+        order.addLine(line);
         orders.saveAndFlush(order);
-        activity.record(order,"REQUESTED",order.getNotes(),false,true);
+        activity.record(order,"ACCEPTED",description,true,true);
         return order.getId();
     }
 
@@ -102,7 +198,7 @@ public class ServiceOrders {
         var ctx = CompanyContextHolder.require();
         var order = orders.findForUpdateOfCompany(id,ctx.companyId()).orElseThrow(() -> new NotFoundException("Order",id));
         staff.requireBranchPermission(ORDER_MANAGE,order.getBranchId());
-        check(ctx.features().contains("SERVICES") && List.of("SERVICE","BOOKING","MIXED").contains(order.getOrderType()),"Service access required");
+        check((ctx.features().contains("SERVICES") || ctx.features().contains("ENTERTAINMENT")) && List.of("SERVICE","BOOKING","MIXED").contains(order.getOrderType()),"Service access required");
         return order;
     }
 
@@ -199,7 +295,7 @@ public class ServiceOrders {
             canceller.cancel(order,"DECLINED","Quotation declined");
             return;
         }
-        check(companies.licensed(order.getCompanyId(),"SERVICES")
+        check(companies.acceptsRequests(order.getCompanyId())
                 && companies.getView(order.getCompanyId()).status()==com.webmall.company.domain.CompanyStatus.ACTIVE,"Service unavailable");
         if (order.isScheduled()) check(companies.licensed(order.getCompanyId(),"SCHEDULING"),"Scheduling unavailable");
         if (order.getLines().stream().anyMatch(line -> !"SERVICE".equals(line.getProductType()))) {

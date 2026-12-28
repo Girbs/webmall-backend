@@ -96,10 +96,10 @@ public class ResourceCalendar {
 
     @GetMapping("/marketplace/availability")
     public boolean available(@RequestParam String slug, @RequestParam Instant start, @RequestParam Instant end) {
-        var company=db.sql("select c.id from company c where c.storefront_slug=? and c.offers_services and "
+        var company=db.sql("select c.id from company c where c.storefront_slug=? and " + CompanyLookup.REQUESTS + " and "
                 +CompanyLookup.DIRECTORY).param(slug).query(Long.class).optional();
         if (company.isEmpty() || !companies.licensed(company.get(),"SCHEDULING")
-                || !companies.licensed(company.get(),"SERVICES")) return false;
+                || !companies.acceptsRequests(company.get())) return false;
         for (var resource:list(company.get())) {
             try {
                 verify(company.get(),new Slot(resource.id(),start,end),true,false);

@@ -8,6 +8,89 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @Transactional
 class ServiceOrderTests extends OrderTestSupport {
+    @Test void fixedServiceUsesPublishedPriceAndNoInventory() throws Exception {
+        long company=companyId(OWNER);
+        jdbc.update("update company set offers_services=true,storefront_published=true,directory_visible=true where id=?",company);
+        jdbc.update("""
+            insert into company_license(company_id,license_id,status)
+            select ?,id,'ACTIVE' from license where code='SERVICES'
+            and not exists(select 1 from company_license where company_id=? and license_id=license.id)
+            """,company,company);
+        var id=json.readTree(mvc.perform(as(post(BASE+"/me/products"),OWNER,"""
+            {"name":"Training","sku":"TRAIN-FIXED","online":true,"productType":"SERVICE","pricingModel":"FIXED","salePrice":40}
+            """)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        String path="/webmall/api/v1/customers/me/services/"+id+"/purchase";
+        String body=json.writeValueAsString(java.util.Map.of("requestKey",java.util.UUID.randomUUID(),"price",40,
+            "currency",fetch("/me",OWNER).get("currency").asText()));
+        var customer=shopper();
+        mvc.perform(as(post(path),customer,body.replace(":40",":30"))).andExpect(status().is4xxClientError());
+        var order=mvc.perform(as(post(path),customer,body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(mvc.perform(as(post(path),customer,body)).andReturn().getResponse().getContentAsString()).isEqualTo(order);
+        assertThat(jdbc.queryForObject("select count(*) from order_line where order_id=? and stock_id is null",Integer.class,Long.valueOf(order))).isOne();
+    }
+
+    @Test void invitationOnlyWorkshopDoesNotLeakThroughDiscovery() throws Exception {
+        var company=companyId(OWNER);
+        jdbc.update("update company set directory_visible=true,storefront_published=true where id=?",company);
+        jdbc.update("insert into company_license(company_id,license_id,status) select ?,id,'ACTIVE' from license where code='EVENTS'",company);
+        String events=BASE+"/me/events";
+        var id=mvc.perform(as(post(events),OWNER,"""
+            {"name":"Workshop","category":"Training","description":"Private","venue":"Online","zone":"UTC",
+            "starts":"2099-01-01T10:00:00Z","ends":"2099-01-01T12:00:00Z","mode":"FREE","capacity":4,
+            "restricted":true,"tiers":[]}
+            """)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mvc.perform(as(post(events+"/"+id+"/publication?published=true"),OWNER,"{}")).andExpect(status().isOk());
+        var event=fetch("/me/events",OWNER).get(0);
+        String invite=event.get("privateKey").asText();
+        String path="/webmall/api/v1/marketplace/events";
+        assertThat(json.readTree(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path))
+            .andReturn().getResponse().getContentAsString())).isEmpty();
+        var publicEvents=json.readTree(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path+"?invite="+invite))
+            .andReturn().getResponse().getContentAsString());
+        assertThat(publicEvents).hasSize(1);
+        assertThat(publicEvents.toString()).doesNotContain(invite);
+        String register="/webmall/api/v1/customers/me/events/"+id;
+        var buyer=shopper();
+        long tier=event.at("/tiers/0/id").asLong();
+        mvc.perform(as(post(register),buyer,json.writeValueAsString(java.util.Map.of("tier",tier)))).andExpect(status().is4xxClientError());
+        mvc.perform(as(post(register),buyer,json.writeValueAsString(java.util.Map.of("tier",tier,"invite",invite)))).andExpect(status().isOk());
+        jdbc.update("update company_license set status='SUSPENDED' where company_id=?",company);
+        assertThat(json.readTree(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path+"?invite="+invite))
+            .andReturn().getResponse().getContentAsString())).isEmpty();
+    }
+
+    @Test void paidAdmissionRequiresPaymentAndCannotBeReused() throws Exception {
+        var company=companyId(OWNER);
+        jdbc.update("update company set directory_visible=true,storefront_published=true where id=?",company);
+        jdbc.update("insert into company_license(company_id,license_id,status) select ?,id,'ACTIVE' from license where code='EVENTS'",company);
+        String events=BASE+"/me/events";
+        var id=mvc.perform(as(post(events),OWNER,"""
+            {"name":"Concert","category":"Music","description":"Live","venue":"Hall","zone":"UTC",
+            "starts":"2099-01-01T10:00:00Z","ends":"2099-01-01T12:00:00Z","mode":"PAID","capacity":1,
+            "tiers":[{"name":"General","price":20}]}
+            """)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var get=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/webmall/api/v1/marketplace/events");
+        mvc.perform(get).andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json("[]"));
+        mvc.perform(as(post(events+"/"+id+"/publication?published=true"),OWNER,"{}")).andExpect(status().isOk());
+        var tier=json.readTree(mvc.perform(get).andReturn().getResponse().getContentAsString()).at("/0/tiers/0/id");
+        var customer=shopper();
+        String path="/webmall/api/v1/customers/me/";
+        String body="{\"tier\":"+tier+"}";
+        mvc.perform(as(post(path+"events/"+id),customer,body)).andExpect(status().isOk());
+        mvc.perform(as(post(path+"events/"+id),shopper(),body)).andExpect(status().is4xxClientError());
+        var tickets=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path+"tickets");
+        var pass=json.readTree(mvc.perform(as(tickets,customer,"")).andReturn().getResponse().getContentAsString()).get(0);
+        assertThat(pass.get("status").asText()).isEqualTo("UNPAID");
+        var order=pass.get("orderId").asLong();
+        var total=jdbc.queryForObject("select total from sales_order where id=?",java.math.BigDecimal.class,order);
+        mvc.perform(as(post(BASE+"/me/orders/"+order+"/payments"),OWNER,
+            "{\"method\":\"CASH\",\"amount\":"+total+"}")).andExpect(status().isCreated());
+        var token=json.readTree(mvc.perform(as(tickets,customer,"")).andReturn().getResponse().getContentAsString()).at("/0/credential");
+        var scan="{\"credential\":"+token+"}";
+        mvc.perform(as(post(events+"/"+id+"/check-in"),OWNER,scan)).andExpect(status().isOk());
+        mvc.perform(as(post(events+"/"+id+"/check-in"),OWNER,scan)).andExpect(status().is4xxClientError());
+    }
+
     @Test
     void presenceRequiresPublicationAndNeverReturnsPrivateContact() throws Exception {
         var company=companyId(OWNER);
@@ -51,12 +134,13 @@ class ServiceOrderTests extends OrderTestSupport {
     @Test
     void performanceAndMerchandiseShareOrderAndPayment() throws Exception {
         var company=companyId(OWNER);
-        jdbc.update("update company set sells_online=true,offers_services=true where id=?",company);
+        jdbc.update("update company set storefront_published=true,sells_online=true,offers_services=true where id=?",company);
         jdbc.update("""
             insert into company_license(company_id,license_id,status)
-            select ?,id,'ACTIVE' from license where code in ('SERVICES','SCHEDULING')
+            select ?,id,'ACTIVE' from license where code in ('ENTERTAINMENT','SCHEDULING')
             and not exists(select 1 from company_license where company_id=? and license_id=license.id)
             """,company,company);
+        jdbc.update("update company_license set status='SUSPENDED' where company_id=? and license_id=(select id from license where code='SERVICES')",company);
         var slug=fetch("/me",OWNER).get("storefrontSlug").asText();
         var customer=shopper();
         mvc.perform(as(post(BASE+"/me/resources"),OWNER,"""
@@ -102,15 +186,18 @@ class ServiceOrderTests extends OrderTestSupport {
         var slug = fetch("/me",OWNER).get("storefrontSlug").asText();
         var customer = shopper();
         var item = json.readTree(mvc.perform(as(post(BASE+"/me/products"),OWNER,"""
-                {"name":"Design","sku":"CONSULT-TEST","productType":"SERVICE","pricingModel":"QUOTE"}
+                {"name":"Design","online":true,"sku":"CONSULT-TEST","productType":"SERVICE","pricingModel":"QUOTE"}
                 """)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/webmall/api/v1/marketplace/services?slug="+slug))
+            .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$[0].name").value("Design"));
         var id = mvc.perform(as(post(ORDERS+"/request"),customer,"""
-                {"slug":"%s","description":"Website design","requestKey":"11111111-1111-4111-8111-111111111111"}
-                """.formatted(slug))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                {"slug":"%s","serviceId":%d,"description":"Website design","requestKey":"11111111-1111-4111-8111-111111111111"}
+                """.formatted(slug,item))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         var replay = mvc.perform(as(post(ORDERS+"/request"),customer,"""
-                {"slug":"%s","description":"Website design","requestKey":"11111111-1111-4111-8111-111111111111"}
-                """.formatted(slug))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                {"slug":"%s","serviceId":%d,"description":"Website design","requestKey":"11111111-1111-4111-8111-111111111111"}
+                """.formatted(slug,item))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(replay).isEqualTo(id);
+        assertThat(jdbc.queryForObject("select requested_service_id from sales_order where id=?",Long.class,Long.valueOf(id))).isEqualTo(item);
         var path = BASE+"/me/orders/"+id;
         var quote = """
             {"revision":%d,"items":[{"variantId":%d,"description":"Website","quantity":1,"price":100}],
@@ -129,6 +216,11 @@ class ServiceOrderTests extends OrderTestSupport {
         for (String from : java.util.List.of("ACCEPTED","CONFIRMED"))
             mvc.perform(as(post(path+"/advance?from="+from),OWNER,"{}")).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("select count(*) from order_line where order_id=? and stock_id is null",Integer.class,Long.valueOf(id))).isOne();
+        String rating=ORDERS+"/"+id+"/rating";
+        mvc.perform(as(post(rating),shopper(),"{\"stars\":5}")).andExpect(status().is4xxClientError());
+        mvc.perform(as(post(rating),customer,"{\"stars\":4}")).andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/webmall/api/v1/marketplace/sellers/"+slug+"/ratings"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$[0].stars").value(4));
         assertThat(jdbc.queryForObject("select count(*) from order_activity where order_id=? and document_snapshot is not null",Integer.class,Long.valueOf(id))).isEqualTo(2);
     }
 }

@@ -1,0 +1,201 @@
+package com.webmall.sales.service;
+
+import com.webmall.company.api.CompanyLookup;
+import com.webmall.sales.repository.PaymentRepository;
+import com.webmall.shared.exception.BusinessRuleException;
+import com.webmall.shared.security.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+
+@RestController
+@RequestMapping("/webmall/api/v1")
+@RequiredArgsConstructor
+@Transactional
+public class BusinessEvents {
+    private final JdbcClient db;
+    private final AccessPolicy access;
+    private final CustomerAccessPolicy customers;
+    private final ServiceOrders orders;
+    private final PaymentRepository payments;
+    private final CompanyLookup companies;
+
+    public record Tier(@NotBlank @Size(max=80) String name,
+                       @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal price) {}
+    public record Create(@NotBlank @Size(max=150) String name, @NotBlank @Size(max=2000) String description,
+        @NotBlank @Size(max=80) String category, @Size(max=1000) String image, @NotBlank @Size(max=250) String venue,
+        @NotBlank @Size(max=80) String zone, @NotNull @Future Instant starts, @NotNull Instant ends,
+        @Positive int capacity, @NotNull @Pattern(regexp="INFO|EXTERNAL|FREE|PAID") String mode,
+        @Size(max=1000) String externalUrl, boolean restricted, @NotNull @Size(max=20) List<@Valid @NotNull Tier> tiers) {}
+    public record Option(long id,String name,BigDecimal price) {}
+    public record Event(long id,String name,String description,String category,String image,String venue,String zone,
+            Instant starts,Instant ends,String mode,String externalUrl,String currency,String merchant,String slug,
+            boolean published,String privateKey,int capacity,int registered,List<Option> tiers) {}
+    public record Registration(long tier,String invite) {}
+    public record Pass(long id,String name,String tier,Long orderId,String credential,String status,Instant starts,String venue) {}
+    public record Scan(@NotBlank @Size(max=36) String credential) {}
+
+    private static void check(boolean valid,String message) {
+        if (!valid) throw new BusinessRuleException(message);
+    }
+
+    private long merchant() {
+        var ctx=access.requireCompanyPermission(Permission.COMPANY_MANAGE);
+        check(ctx.features().contains("EVENTS"),"Events license required");
+        return ctx.companyId();
+    }
+
+    private static boolean https(String value) {
+        try {
+            var uri=java.net.URI.create(value);
+            return "https".equals(uri.getScheme()) && uri.getHost()!=null && uri.getUserInfo()==null;
+        } catch (IllegalArgumentException ex) { return false; }
+    }
+
+    @PostMapping("/merchants/me/events")
+    public long create(@Valid @RequestBody Create e) {
+        long company=merchant();
+        check(ZoneId.getAvailableZoneIds().contains(e.zone()) && e.ends().isAfter(e.starts()),"Check timezone and end date");
+        check(e.image()==null || https(e.image()),"Use an HTTPS image");
+        check(!e.mode().equals("EXTERNAL") || e.externalUrl()!=null && https(e.externalUrl()),"Enter an HTTPS registration link");
+        boolean paid=e.mode().equals("PAID");
+        check(!paid || companies.licensed(company,"FINANCE"),"Paid events require Finance");
+        check(paid==!e.tiers().isEmpty() && e.tiers().stream().map(Tier::name).distinct().count()==e.tiers().size(),
+                "Provide unique ticket types for paid events only");
+        var keys=new GeneratedKeyHolder();
+        db.sql("""
+            insert into business_event(company_id,name,description,category,image,venue,zone,starts,ends,capacity,currency,mode,external_url,private_key)
+            values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """).params(company,e.name(),e.description(),e.category(),e.image(),e.venue(),e.zone(),
+                java.sql.Timestamp.from(e.starts()),java.sql.Timestamp.from(e.ends()),e.capacity(),companies.getView(company).currency(),
+                e.mode(),e.mode().equals("EXTERNAL")?e.externalUrl():null,e.restricted()?UUID.randomUUID().toString():null)
+                .update(keys,"id");
+        long id=keys.getKey().longValue();
+        if (e.mode().equals("FREE")) addTier(id,"General admission",BigDecimal.ZERO);
+        for (var tier:e.tiers()) addTier(id,tier.name(),tier.price());
+        return id;
+    }
+
+    private void addTier(long event,String name,BigDecimal price) {
+        db.sql("insert into admission_tier(event_id,name,price) values(?,?,?)").params(event,name,price).update();
+    }
+
+    @PostMapping("/merchants/me/events/{id}/publication")
+    public void publish(@PathVariable long id,@RequestParam boolean published) {
+        long company=merchant();
+        var profile=companies.getView(company);
+        check(!published || profile.storefrontPublished() && (profile.directoryVisible() && companies.licensed(company,"PRESENCE")
+                || profile.sellsOnline() && companies.licensed(company,"COMMERCE")),"Publish your business profile first");
+        check(db.sql("update business_event set published=? where company_id=? and id=? and ends>current_timestamp")
+                .params(published,company,id).update()==1,"Event unavailable");
+    }
+
+    private static final String PUBLIC = """
+        e.published and e.starts>current_timestamp and c.storefront_published
+        and exists(select 1 from company_feature f where f.company_id=c.id and f.code='EVENTS')
+        and (e.mode<>'PAID' or (e.currency=c.currency and exists(select 1 from company_feature f where f.company_id=c.id and f.code='FINANCE')))
+        and """ + " " + CompanyLookup.DIRECTORY;
+
+    private int count(long event) {
+        return db.sql("""
+            select count(*) from admission a left join sales_order o on o.id=a.order_id
+            where a.event_id=? and (a.order_id is null or o.status<>'CANCELLED' or a.checked_at is not null)
+            """).param(event).query(Integer.class).single();
+    }
+
+    @GetMapping("/merchants/me/events")
+    public List<Event> mine() { return list(merchant(),"",""); }
+
+    @GetMapping("/marketplace/events")
+    public List<Event> discover(@RequestParam(defaultValue="") String slug,@RequestParam(defaultValue="") String invite) {
+        return list(null,slug,invite);
+    }
+
+    private List<Event> list(Long company,String slug,String invite) {
+        var query=db.sql("select e.*,c.display_name,c.storefront_slug from business_event e join company c on c.id=e.company_id where "
+            +(company!=null?"e.company_id=? order by e.starts desc":PUBLIC+
+                " and (?='' or c.storefront_slug=?) and (e.private_key is null or e.private_key=?) order by e.starts")+" limit 100");
+        if (company!=null) query.param(company); else query.params(slug,slug,invite);
+        return query.query((r,i)-> {
+            long id=r.getLong("id");
+            return new Event(id,r.getString("name"),r.getString("description"),r.getString("category"),r.getString("image"),
+                r.getString("venue"),r.getString("zone"),r.getTimestamp("starts").toInstant(),r.getTimestamp("ends").toInstant(),
+                r.getString("mode"),r.getString("external_url"),r.getString("currency"),r.getString("display_name"),
+                r.getString("storefront_slug"),r.getBoolean("published"),company==null?null:r.getString("private_key"),
+                r.getInt("capacity"),count(id),db.sql("select id,name,price from admission_tier where event_id=? order by price")
+                        .param(id).query(Option.class).list());
+        }).list();
+    }
+
+    @PostMapping("/customers/me/events/{id}")
+    public void register(@PathVariable long id,@RequestBody Registration registration) {
+        long customer=customers.require(Permission.ORDER_PLACE).customerId();
+        var company=db.sql("select company_id from business_event where id=? for update").param(id)
+                .query(Long.class).optional().orElseThrow(()->new BusinessRuleException("Event unavailable"));
+        var tier=db.sql("""
+            select t.id,t.name,t.price from admission_tier t join business_event e on e.id=t.event_id
+            join company c on c.id=e.company_id where e.id=? and t.id=? and (e.private_key is null or e.private_key=?)
+            and """+" "+PUBLIC).params(id,registration.tier(),registration.invite()).query(Option.class).optional()
+                .orElseThrow(()->new BusinessRuleException("Ticket unavailable"));
+        if (!db.sql("select id from admission where event_id=? and customer_id=?").params(id,customer).query(Long.class).list().isEmpty()) return;
+        check(count(id)<db.sql("select capacity from business_event where id=?").param(id).query(Integer.class).single(),"Sold out");
+        String title=db.sql("select name from business_event where id=?").param(id).query(String.class).single();
+        Long order=tier.price().signum()==0?null:orders.ticketOrder(company,customer,title+" · "+tier.name(),tier.price());
+        db.sql("insert into admission(event_id,tier_id,customer_id,order_id,credential) values(?,?,?,?,?)")
+            .params(id,tier.id(),customer,order,UUID.randomUUID().toString()).update();
+    }
+
+    private static final String PASSES="""
+        select a.id,e.name,t.name as tier,a.order_id,a.credential,a.checked_at,e.starts,e.venue,o.status,o.total,e.ends
+        from admission a join business_event e on e.id=a.event_id join admission_tier t on t.id=a.tier_id
+        left join sales_order o on o.id=a.order_id where
+        """;
+
+    private List<Pass> passes(String condition,Object... args) {
+        return db.sql(PASSES+condition).params(args).query((r,i)->{
+            Long order=r.getObject(4,Long.class);
+            String status=r.getTimestamp(6)!=null?"USED":"CANCELLED".equals(r.getString(9))?"CANCELLED":
+                    !r.getTimestamp(11).toInstant().isAfter(Instant.now())?"EXPIRED":
+                    order!=null && payments.receivedFor(order).compareTo(r.getBigDecimal(10))<0?"UNPAID":"VALID";
+            return new Pass(r.getLong(1),r.getString(2),r.getString(3),order,
+                status.equals("VALID")?r.getString(5):null,status,r.getTimestamp(7).toInstant(),r.getString(8));
+        }).list();
+    }
+
+    @GetMapping("/customers/me/tickets")
+    public List<Pass> tickets() {
+        return passes("a.customer_id=? order by e.starts desc",customers.require(Permission.ORDER_PLACE).customerId());
+    }
+
+    @GetMapping("/merchants/me/events/{id}/tickets")
+    public List<Pass> admissions(@PathVariable long id) {
+        return passes("e.company_id=? and e.id=? order by a.id desc",merchant(),id).stream()
+            .map(t -> new Pass(t.id(),t.name(),t.tier(),t.orderId(),null,t.status(),t.starts(),t.venue())).toList();
+    }
+
+    @PostMapping("/merchants/me/events/{id}/check-in")
+    public Map<String,String> admit(@PathVariable long id,@Valid @RequestBody Scan scan) {
+        long company=merchant();
+        // Serialize with payment voids and cancellation before rechecking ticket validity.
+        var orderIds=db.sql("""
+            select a.order_id from admission a join business_event e on e.id=a.event_id
+            where e.company_id=? and e.id=? and a.credential=? and a.order_id is not null
+            """).params(company,id,scan.credential()).query(Long.class).list();
+        if (!orderIds.isEmpty()) db.sql("select id from sales_order where id=? and company_id=? for update")
+                .params(orderIds.get(0),company).query(Long.class).single();
+        var matches=passes("e.company_id=? and e.id=? and a.credential=?",company,id,scan.credential());
+        check(matches.size()==1 && matches.get(0).status().equals("VALID"),"Invalid, unpaid or already used ticket");
+        var ticket=matches.get(0);
+        check(db.sql("update admission set checked_at=current_timestamp where id=? and checked_at is null")
+            .param(ticket.id()).update()==1,"Already checked in");
+        return Map.of("message","Admitted · "+ticket.tier());
+    }
+}

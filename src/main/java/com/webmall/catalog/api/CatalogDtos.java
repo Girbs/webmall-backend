@@ -31,13 +31,14 @@ public final class CatalogDtos {
             RecordStatus status,
             @Pattern(regexp="PHYSICAL|SERVICE|DIGITAL") String productType,
             @Pattern(regexp="UNIT|FIXED|HOURLY|DAILY|QUOTE") String pricingModel,
-            Boolean bookingRequired, Long version) {
+            Boolean bookingRequired, @jakarta.validation.constraints.Positive Integer durationMinutes,
+            @Size(max=160) String serviceLocation, Long version) {
     }
 
     public record ProductView(Long id, String sku, String name, String description, String brand, String barcode, Long categoryId,
                               UnitOfMeasure unit, BigDecimal salePrice, boolean online, boolean inStore, String imageUrl,
                               RecordStatus status, Instant updatedAt,
-                              Long version, String tracking, boolean varied, String productType, String pricingModel, boolean bookingRequired) {
+                              Long version, String tracking, boolean varied, String productType, String pricingModel, boolean bookingRequired, Integer durationMinutes, String serviceLocation) {
     }
 
     public record SupplierRequest(

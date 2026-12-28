@@ -1,5 +1,7 @@
 # Webmall business platform implementation report
 
+See [business experience audit](business-experience-audit.md) for subsequent changes, test coverage and deployment limitations.
+
 ## Scope
 
 The Spring Boot monolith, both React projects and Salesforce source share the existing company and user identifiers. No external applications, DNS changes or new payment providers are required. This is a partial implementation for staging. No live environment was changed.
@@ -32,7 +34,7 @@ The session interceptor intersects license features with the existing owner and 
 | FINANCE | Payment access and deposit proposals |
 | DELIVERY | Shipment permissions |
 | ANALYTICS | Existing dashboard endpoint |
-| EVENTS | Entitlement code only. Ticketing is deferred. |
+| EVENTS | Merchant event publication, registration and admission through V53. |
 
 The initial licenses are one feature each. V47 backfills presence for everyone, Services for service providers and the retail bundle for selling companies or those with products. New corporate registrations use the channel flags. Review these starting assignments before rollout. A company cannot grant itself a license through profile settings.
 
@@ -64,7 +66,7 @@ All paths below are relative to `/webmall/api/v1`. Existing authentication, bran
 
 ## Remaining gaps and risks
 
-- No automated card collection, standalone digital checkout or secure download delivery, instant bookings, full rentals, new ticketing or event management. Digital lines can be quoted. Hourly and daily quantities are entered by the merchant.
+- No automated card collection, standalone digital checkout or secure download delivery, instant bookings or full rentals. Digital lines can be quoted. Hourly and daily quantities are entered by the merchant.
 - Calendar administration currently uses company-wide management rights, a single recurring window per day set and the next 200 entries. Resource editing, branch-specific calendars, independent time slots per line, concurrency stress tests and automated recovery for partial deposits that outlive holds remain open. Review paid expirations manually before rescheduling or refunding.
 - Stored snapshots are append-only through the application. There is no separate immutable archive, signed PDF or historic revision download. Browser print is available for the current quote. New stages need a reporting audit because legacy operational reports can count a service request as a placed sale.
 - Business classification is a controlled vocabulary. Governance can assign secondary categories and verification. Arbitrary taxonomy administration, subscription packaging UI, ownership claims, expanded legal metadata, language preferences, public gallery, comprehensive locations, reviews, events, professional analytics, domain mapping and full dashboard redesign remain open. Existing Salesforce onboarding defaults still require review for non-retail organizations.

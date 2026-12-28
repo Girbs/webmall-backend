@@ -67,19 +67,57 @@ public class MarketplaceController {
 
     public record Seller(String slug, String merchant, String logoUrl, String tagline, String slogan, String description,
                          String website, String country, String cities, String businessCategory, String brandColor, String bannerKey, boolean shopping, String publicEmail, String publicPhone, String whatsapp, String portfolioUrl, boolean serviceRequests, boolean scheduling, boolean verified) {}
+    public record Hours(String city,int day,boolean closed,java.time.LocalTime opens,java.time.LocalTime closes) {}
+    @GetMapping("/sellers/{slug}/hours")
+    public List<Hours> hours(@PathVariable String slug) {
+        return db.sql("""
+            select b.city,h.day_of_week,h.closed,h.opens_at,h.closes_at
+            from branch_operating_hours h join branch b on b.id=h.branch_id join company c on b.company_id=c.id
+            where b.branch_type='RETAIL_STORE' and b.status='ACTIVE' and c.storefront_published and c.storefront_slug=?
+            and """+" "+DIRECTORY+" order by b.id,h.day_of_week").param(slug)
+            .query((r,i)->new Hours(r.getString(1),r.getInt(2),r.getBoolean(3),
+                r.getObject(4,java.time.LocalTime.class),r.getObject(5,java.time.LocalTime.class))).list();
+    }
+
+    public record Offering(long id,String slug,String merchant,String name,String description,String imageUrl,
+                           String pricingModel,BigDecimal price,String currency,boolean bookingRequired,Integer durationMinutes,String serviceLocation,boolean directSale) {}
+
+    @GetMapping("/services")
+    public List<Offering> services(@RequestParam(defaultValue="") String slug) {
+        var rows=db.sql("""
+            select p.id,c.storefront_slug,c.display_name,p.name,p.description,p.image_url,p.pricing_model,
+                   p.sale_price,c.currency,p.booking_required,p.duration_minutes,p.service_location,
+                   (not p.varied and not p.booking_required and p.pricing_model='FIXED' and p.sale_price>0
+                    and exists(select 1 from product_variant v where v.product_id=p.id and v.id=p.id and v.active))
+            from product p join company c on c.id=p.company_id
+            where p.product_type='SERVICE' and not p.internal_service and p.online and p.status='ACTIVE'
+              and c.storefront_published and c.offers_services and (?='' or c.storefront_slug=?)
+              and exists(select 1 from company_feature f where f.company_id=c.id and f.code='SERVICES')
+              and exists(select 1 from branch b where b.company_id=c.id and b.status='ACTIVE')
+              and (not p.booking_required or exists(select 1 from company_feature f where f.company_id=c.id and f.code='SCHEDULING'))
+              and """ + " " + DIRECTORY + " order by p.id desc limit 200").params(slug,slug)
+            .query((r,i)->new Offering(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
+                r.getString(6),r.getString(7),r.getBigDecimal(8),r.getString(9),r.getBoolean(10),r.getObject(11,Integer.class),r.getString(12),r.getBoolean(13))).list();
+        var covers=images.primaryUrls(rows.stream().map(Offering::id).toList());
+        return rows.stream().map(o -> new Offering(o.id(),o.slug(),o.merchant(),o.name(),o.description(),
+            covers.getOrDefault(o.id(),o.imageUrl()),o.pricingModel(),o.price(),o.currency(),o.bookingRequired(),o.durationMinutes(),o.serviceLocation(),o.directSale())).toList();
+    }
+
     public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}
 
     private static final String RETAIL = "status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>''";
-    private static final String SELLERS = "select " + SELLER_KEY + """
+    private static final String SELLERS = "select " + SELLER_KEY + " " + """
              as slug,c.display_name as merchant,c.country,c.business_category,
              case when c.storefront_published then c.public_email end as public_email,
              case when c.storefront_published then c.public_phone end as public_phone,
              case when c.storefront_published then c.whatsapp end as whatsapp,
              case when c.storefront_published then c.portfolio_url end as portfolio_url,
              (c.sells_online and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='COMMERCE')) as shopping,
-             (c.offers_services and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SERVICES')
+             (""" + REQUESTS + """
+
                 and exists(select 1 from branch b where b.company_id=c.id and b.status='ACTIVE')) as service_requests,
-             exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SCHEDULING') as scheduling,c.verified,
+             (exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SCHEDULING')
+              and exists(select 1 from resource r where r.company_id=c.id and r.active)) as scheduling,c.verified,
              case when c.storefront_published then c.brand_color end as brand_color,
              case when c.storefront_published then c.banner_key end as banner_key,
              case when c.storefront_published then case when c.logo_key is not null then c.logo_key

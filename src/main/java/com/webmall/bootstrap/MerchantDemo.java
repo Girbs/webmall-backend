@@ -180,7 +180,7 @@ public class MerchantDemo implements ApplicationRunner {
                     group < 2 ? "food-grocery-drinks" : "food-grocery-pantry");
             for (int i = group * 4; i < group * 4 + 4; i++) {
                 ids.add(products.create(new ProductRequest("AL-" + (100 + i), PRODUCTS[i], null, null,
-                        "DEMO-" + (100 + i), category, UnitOfMeasure.UNIT, valueOf(PRICES[i], 2), true, true, null, ACTIVE, null, null, null, null)).id());
+                        "DEMO-" + (100 + i), category, UnitOfMeasure.UNIT, valueOf(PRICES[i], 2), true, true, null, ACTIVE, null, null, null, null, null, null)).id());
             }
             for (int site = 0; site < sites.size(); site++) {
                 var lines = new ArrayList<ReceptionLineRequest>();
