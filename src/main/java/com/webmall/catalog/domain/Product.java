@@ -46,6 +46,8 @@ public class Product extends AuditableEntity {
     private String name;
     @Column(length = 2000)
     private String description;
+    @Column(length = 100)
+    private String brand;
     @Column(length = 60)
     private String barcode;
 

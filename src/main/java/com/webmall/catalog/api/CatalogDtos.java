@@ -21,6 +21,7 @@ public final class CatalogDtos {
             @NotBlank @Size(max = 60) @Pattern(regexp = "[A-Za-z0-9._-]+", message = "letters, digits, . - and _ only") String sku,
             @NotBlank @Size(max = 200) String name,
             @Size(max = 2000) String description,
+            @Size(max = 100) String brand,
             @Size(max = 60) String barcode,
             Long categoryId,
             UnitOfMeasure unit,
@@ -31,7 +32,7 @@ public final class CatalogDtos {
             Long version) {
     }
 
-    public record ProductView(Long id, String sku, String name, String description, String barcode, Long categoryId,
+    public record ProductView(Long id, String sku, String name, String description, String brand, String barcode, Long categoryId,
                               UnitOfMeasure unit, BigDecimal salePrice, boolean online, boolean inStore, String imageUrl,
                               RecordStatus status, Instant updatedAt,
                               Long version, String tracking, boolean varied) {

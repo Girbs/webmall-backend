@@ -204,6 +204,7 @@ public class ProductService implements ProductLookup {
         product.setImageUrl(blank(request.imageUrl()));
         product.setName(request.name().trim());
         product.setDescription(blank(request.description()));
+        product.setBrand(blank(request.brand()));
         product.setBarcode(blank(request.barcode()));
         product.setCategoryId(request.categoryId());
         product.setUnit(request.unit() == null ? UnitOfMeasure.UNIT : request.unit());
@@ -212,7 +213,7 @@ public class ProductService implements ProductLookup {
     }
 
     static ProductView toView(Product p) {
-        return new ProductView(p.getId(), p.getSku(), p.getName(), p.getDescription(), p.getBarcode(),
+        return new ProductView(p.getId(), p.getSku(), p.getName(), p.getDescription(), p.getBrand(), p.getBarcode(),
                 p.getCategoryId(), p.getUnit(), p.getSalePrice(), p.isOnline(), p.isInStore(),
                 p.getImageUrl(), p.getStatus(), p.getUpdatedAt(), p.getVersion(),p.getTracking(),p.isVaried());
     }

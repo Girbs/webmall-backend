@@ -29,11 +29,11 @@ public class MarketplaceController {
     private final MediaStorage storage;
     public MarketplaceController(MediaStorage storage, JdbcClient db, ProductImages images, VariantCatalog variants) { this.storage = storage; this.variants=variants; this.db = db; this.images = images; }
 
-    public record Listing(long id, String name, String imageUrl, String description, String unit,
+    public record Listing(long id, String name, String imageUrl, String description, String brand, String unit,
                           BigDecimal price, String currency, String merchant, String slug, String category,
                           BigDecimal available, boolean varied, long parentId) {
         Listing primary(String url) {
-            return url == null ? this : new Listing(id,name,url,description,unit,price,currency,merchant,slug,category,available,varied,parentId);
+            return url == null ? this : new Listing(id,name,url,description,brand,unit,price,currency,merchant,slug,category,available,varied,parentId);
         }
     }
     public record Configuration(long id,Map<String,String> attributes,BigDecimal price,BigDecimal available,
@@ -46,7 +46,7 @@ public class MarketplaceController {
         return rows.stream().map(row -> row.primary(urls.get(row.id()))).toList();
     }
     public record Page(List<Listing> items, boolean more) {}
-    public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city) {}
+    public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city, String country, String brand) {}
 
     private static final String CATALOG_FROM = """
             from product p
@@ -61,7 +61,7 @@ public class MarketplaceController {
             + " and p.status='ACTIVE' and p.online and stock.price>0 and stock.available>0 ";
     private static final String CATALOG = CATALOG_FROM + ELIGIBLE;
     private static final String PRODUCTS = """
-            select p.id,p.id as parent_id,p.varied,p.name,p.image_url,p.description,p.unit,stock.price as price,c.currency,
+            select p.id,p.id as parent_id,p.varied,p.name,p.image_url,p.description,p.brand,p.unit,stock.price as price,c.currency,
                    c.display_name as merchant,k.name as category,stock.available,
             """ + SELLER_KEY + " as slug " + CATALOG;
 
@@ -167,7 +167,7 @@ public class MarketplaceController {
     @GetMapping("/filters")
     public List<Facet> filters() {
         return db.sql("select distinct c.display_name as merchant," + SELLER_KEY
-                + " as slug,k.name as category,c.currency,parent.name as parent_category,store.city "
+                + " as slug,k.name as category,c.currency,parent.name as parent_category,store.city,c.country,p.brand "
                 + CATALOG_FROM + """
                     left join (select distinct company_id, trim(city) as city from branch
                                where status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>'') store
@@ -181,7 +181,7 @@ public class MarketplaceController {
         if (ids.stream().anyMatch(id -> id>=1000000000000L)) {
             String sql = """
                 select opt.id,p.id as parent_id,false as varied,concat(p.name,' · ',opt.label) as name,
-                       p.image_url,p.description,p.unit,stock.price,c.currency,c.display_name as merchant,
+                       p.image_url,p.description,p.brand,p.unit,stock.price,c.currency,c.display_name as merchant,
                        k.name as category,stock.available,
                 """ + SELLER_KEY + """
                  as slug from product p join company c on c.id=p.company_id
@@ -231,6 +231,9 @@ public class MarketplaceController {
                          @RequestParam(defaultValue="") @Size(max=200) String category,
                          @RequestParam(defaultValue="") @Size(max=80) String merchant,
                          @RequestParam(defaultValue="") @Size(max=3) String currency,
+                         @RequestParam(defaultValue="") @Size(max=100) String brand,
+                         @RequestParam(defaultValue="") @Size(max=2) String country,
+                         @RequestParam(defaultValue="") @Size(max=120) String city,
                          @RequestParam(required=false) @PositiveOrZero BigDecimal min,
                          @RequestParam(required=false) @PositiveOrZero BigDecimal max,
                          @RequestParam(defaultValue="new") String sort,
@@ -252,10 +255,14 @@ public class MarketplaceController {
         String sql = PRODUCTS + """
                  and (:q='' or lower(p.name) like lower(:term) escape '!' or lower(c.display_name) like lower(:term) escape '!'
                       or lower(k.name) like lower(:term) escape '!' or lower(parent.name) like lower(:term) escape '!'
-                      or lower(p.description) like lower(:term) escape '!')
+                      or lower(p.brand) like lower(:term) escape '!' or lower(p.description) like lower(:term) escape '!')
                  and (:category='' or k.name=:category or parent.name=:category)
                  and (:currency='' or c.currency=:currency)
                 """ + (merchant.isBlank() ? "" : " and " + SELLER_KEY + "=:merchant")
+                + (brand.isBlank() ? "" : " and lower(p.brand)=lower(:brand)")
+                + (country.isBlank() ? "" : " and c.country=:country")
+                + (city.isBlank() ? "" : " and exists (select 1 from branch where company_id=c.id and "
+                        + RETAIL + " and lower(trim(city))=lower(:city))")
                 + (min == null ? "" : " and stock.price>=:min")
                 + (max == null ? "" : " and stock.price<=:max")
                 + " order by " + order + "p.id desc limit :limit offset :offset";
@@ -265,6 +272,9 @@ public class MarketplaceController {
                 .param("limit", size+1).param("offset", page*size);
         if ("relevance".equals(sort)) query.param("prefix", prefix);
         if (!merchant.isBlank()) query.param("merchant", merchant);
+        if (!brand.isBlank()) query.param("brand", brand.trim());
+        if (!country.isBlank()) query.param("country", country.toUpperCase(Locale.ROOT));
+        if (!city.isBlank()) query.param("city", city.trim());
         if (min != null) query.param("min", min);
         if (max != null) query.param("max", max);
         var rows = query.query(Listing.class).list();
