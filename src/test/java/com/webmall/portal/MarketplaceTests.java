@@ -109,10 +109,12 @@ class MarketplaceTests extends OrderTestSupport {
         String path = SHOP + "/products/" + id;
         mvc.perform(get(path)).andExpect(status().isNotFound());
         long branch = defaultBranchId(OWNER);
+        var baseline = fetch("/me/dashboard", OWNER).at("/store/published").asInt();
         draft(OWNER, branch, id, "99", "1");
         mvc.perform(get(path)).andExpect(status().isNotFound());
         stockIn(OWNER, branch, id, "10", "1");
         stockIn(OWNER, branch, id, "5", "2");
+        assertThat(fetch("/me/dashboard", OWNER).at("/store/published").asInt()).isEqualTo(baseline+1);
         mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.available").value(15))
                 .andExpect(jsonPath("$.price").value(14)).andExpect(jsonPath("$.unitCost").doesNotExist())
                 .andExpect(jsonPath("$.companyId").doesNotExist());
@@ -123,6 +125,7 @@ class MarketplaceTests extends OrderTestSupport {
         order(buyer, orderBody(companyId(OWNER), addressOf(buyer), null, id, "14"), 201);
         mvc.perform(get(path)).andExpect(jsonPath("$.available").value(1));
         jdbc.update("update product set online=false where id=?", id);
+        assertThat(fetch("/me/dashboard", OWNER).at("/store/published").asInt()).isEqualTo(baseline);
         mvc.perform(get(path)).andExpect(status().isNotFound());
         jdbc.update("update product set online=true where id=?", id);
         order(buyer, orderBody(companyId(OWNER), addressOf(buyer), null, id, "1"), 201);

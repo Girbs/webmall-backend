@@ -48,6 +48,13 @@ class OrderAccessApiTests extends OrderTestSupport {
             assertThat(seen.get("branchId").asLong()).isNotEqualTo(east);
         }
 
+        var scoped = fetch("/me/dashboard", STAFF);
+        assertThat(scoped.get("store").isNull()).isTrue();
+        assertThat(scoped.get("registrations").isNull()).isTrue();
+        for (JsonNode event : scoped.get("recent")) {
+            if ("Order placed".equals(event.path("kind").asText()))
+                assertThat(event.path("id").asLong()).isEqualTo(fromStore);
+        }
         for (String report : java.util.List.of("/dashboard", "/orders/summary", "/inventory/summary", "/payments/summary")) {
             mvc.perform(get(BASE + "/me" + report + "?branchId=" + east).header("X-Mock-User", MANAGER))
                     .andExpect(status().isForbidden());

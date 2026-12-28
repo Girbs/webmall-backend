@@ -78,6 +78,10 @@ class PaymentApiTests extends OrderTestSupport {
         assertThat(otherCompany.get("sales").size()).isZero();
         assertThat(otherCompany.get("outstanding").size()).isZero();
         assertThat(otherCompany.get("dispatch").asLong()).isZero();
+        assertThat(otherCompany.get("recent").size()).isZero();
+        assertThat(otherCompany.get("leaders").size()).isZero();
+        assertThat(dashboard.get("recent").findValuesAsText("reference")).doesNotContain(first.get("reference").asText());
+        assertThat(dashboard.get("leaders").size()).isPositive();
         assertThat(dashboard.get("paid").size()).isZero();
         assertThat(dashboard.get("dispatch").asLong()).isEqualTo(1);
         assertThat(fetch("/me/orders?unpaid=true", OWNER).get(0).get("id").asLong()).isEqualTo(id);
@@ -91,6 +95,7 @@ class PaymentApiTests extends OrderTestSupport {
         assertThat(dashboard.at("/pipeline/unpaidReserved").asLong()).isOne();
         assertThat(settled.at("/pipeline/unpaid").asLong()).isZero();
         var net = total.subtract(fetch("/me/orders/" + id, OWNER).get("taxTotal").decimalValue());
+        assertThat(settled.at("/paid/0/channels/Marketplace").decimalValue()).isEqualByComparingTo(net);
         assertThat(settled.at("/paid/0/net/0").decimalValue()).isEqualByComparingTo(net);
         assertThat(settled.at("/paid/0/profit/0").decimalValue()).isEqualByComparingTo(net.subtract(BigDecimal.valueOf(20)));
         assertThat(settled.at("/paid/0/count").asLong()).isOne();
