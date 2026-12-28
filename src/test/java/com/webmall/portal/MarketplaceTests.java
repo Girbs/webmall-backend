@@ -11,7 +11,12 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@org.springframework.test.context.TestPropertySource(properties="webmall.orders.mail-start-ms=3600000")
+// Other cached Spring contexts run their own mail workers against the default H2 database.
+// Keep these manually driven queues private while allowing explicit PostgreSQL test runs.
+@org.springframework.test.context.TestPropertySource(properties = {
+        "webmall.orders.mail-start-ms=3600000",
+        "spring.datasource.url=${SPRING_DATASOURCE_URL:jdbc:h2:mem:marketplace;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1}"
+})
 class MarketplaceTests extends OrderTestSupport {
     private static final String SHOP = "/webmall/api/v1/marketplace";
     private static final String AUTH = "/webmall/api/v1/customers";
@@ -477,7 +482,14 @@ class MarketplaceTests extends OrderTestSupport {
                 .orderPlaced(eq("group-shop@example.org"),anyString(),anyString(),anyLong());
         sellerMail.deliver();
         assertThat(jdbc.queryForObject(count,Integer.class)).isOne();
-        jdbc.update("update seller_order_mail set due_at=current_timestamp where attempts=1");
+        // Put only the failed notice safely before the database clock, independent of timestamp rounding.
+        int rescheduled = jdbc.update("""
+                update seller_order_mail set due_at=? where attempts=1 and order_id in
+                (select id from sales_order where customer_id=(select customer_id from customer_address where id=?)
+                 and client_reference=?)
+                """, java.time.OffsetDateTime.parse("2000-01-01T00:00:00Z"), address,
+                orders.get(1).path("clientReference").asText());
+        assertThat(rescheduled).isOne();
         sellerMail.deliver();
         verify(mail,times(2)).orderPlaced(eq("group-shop@example.org"),anyString(),startsWith("CAD "),anyLong());
         assertThat(jdbc.queryForObject(count,Integer.class)).isZero();
