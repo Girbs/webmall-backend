@@ -1,5 +1,6 @@
 package com.webmall.platform;
 
+import com.webmall.shared.security.SessionPolicy;
 import com.webmall.branch.domain.BranchType;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.identity.domain.User;
@@ -36,9 +37,12 @@ public class PlatformController {
     private final long ownerId;
     private final String ownerEmail;
 
-    public PlatformController(UserRepository users, EntityManager em, PasswordEncoder encoder,
+    private final SessionPolicy policy;
+
+    public PlatformController(SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
                               @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") String ownerId,
                               @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
+        this.policy = policy;
         this.users = users;
         this.em = em;
         this.encoder = encoder;
@@ -57,7 +61,7 @@ public class PlatformController {
         @Override public String toString() { return "Login[redacted]"; }
     }
 
-    private record Principal(long id, long version, Instant expires) {}
+    private record Principal(long id, long version, Instant expires) implements java.io.Serializable {}
 
     public record CompanyRow(Long id, String displayName, String legalName, String email, CompanyStatus status) {}
     public record BranchRow(Long id, Long companyId, String name, String code, BranchType type,
@@ -112,8 +116,14 @@ public class PlatformController {
         HttpSession previous = request.getSession(false);
         if (previous != null) previous.invalidate();
         HttpSession session = request.getSession(true);
-        session.setMaxInactiveInterval(900);
-        session.setAttribute(PRINCIPAL, new Principal(user.getId(), user.getVersion(), Instant.now().plusSeconds(28800)));
+        Instant expires = policy.start(session, "platform");
+        session.setAttribute(PRINCIPAL, new Principal(user.getId(), user.getVersion(), expires));
+    }
+
+    @PostMapping(value="/activity", consumes="application/json")
+    public SessionPolicy.Window activity(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return policy.activity(request.getSession(false), "platform");
     }
 
     @GetMapping("/directory")
@@ -131,6 +141,7 @@ public class PlatformController {
 
     private User authenticatedOwner(HttpServletRequest request) {
         var session = request.getSession(false);
+        SessionPolicy.check(session);
         if (session == null || !(session.getAttribute(PRINCIPAL) instanceof Principal principal)
                 || principal.id() != ownerId || !principal.expires().isAfter(Instant.now()))
             throw new UnauthenticatedException();

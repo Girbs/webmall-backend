@@ -1,5 +1,6 @@
 package com.webmall.identity.security;
 
+import com.webmall.shared.security.SessionPolicy;
 import com.webmall.identity.domain.Customer;
 import com.webmall.identity.repository.CustomerRepository;
 import com.webmall.shared.security.CustomerContext;
@@ -19,12 +20,15 @@ import java.util.UUID;
 @Order(1)
 public class CustomerSessions implements CustomerContextResolver {
     private static final String KEY = CustomerSessions.class.getName();
-    private record Principal(long customer, long user, long revision, Instant expires) {}
+    private record Principal(long customer, long user, long revision, Instant expires) implements java.io.Serializable {}
     private final CustomerRepository customers;
     private final PasswordEncoder encoder;
     private final String dummy;
 
-    public CustomerSessions(CustomerRepository customers, PasswordEncoder encoder) {
+    private final SessionPolicy policy;
+
+    public CustomerSessions(SessionPolicy policy, CustomerRepository customers, PasswordEncoder encoder) {
+        this.policy = policy;
         this.customers = customers;
         this.encoder = encoder;
         dummy = encoder.encode(UUID.randomUUID().toString());
@@ -36,17 +40,22 @@ public class CustomerSessions implements CustomerContextResolver {
     }
 
     @Transactional(readOnly = true)
-    public void login(HttpServletRequest request, String email, String password) {
+    public Customer login(HttpServletRequest request, String email, String password) {
         MerchantSessions.checkTransport(request);
         var customer = customers.findByUserEmailIgnoreCase(email).filter(CustomerSessions::enabled);
         if (!encoder.matches(password, customer.map(c -> c.getUser().getPasswordHash()).orElse(dummy)))
             throw new UnauthenticatedException();
         var c = customer.orElseThrow(UnauthenticatedException::new);
+        start(request, c);
+        return c;
+    }
+
+    public void start(HttpServletRequest request, Customer c) {
         var old = request.getSession(false);
         if (old != null) old.invalidate();
         var session = request.getSession(true);
-        session.setMaxInactiveInterval(900);
-        session.setAttribute(KEY, new Principal(c.getId(), c.getUser().getId(), c.revision(), Instant.now().plusSeconds(28800)));
+        Instant expires = policy.start(session, "customer");
+        session.setAttribute(KEY, new Principal(c.getId(), c.getUser().getId(), c.revision(), expires));
     }
 
     public static boolean signedIn(HttpServletRequest request) {
@@ -67,6 +76,7 @@ public class CustomerSessions implements CustomerContextResolver {
         if (!signedIn(request)) return Optional.empty();
         MerchantSessions.checkTransport(request);
         var p = (Principal) request.getSession(false).getAttribute(KEY);
+        SessionPolicy.check(request.getSession(false));
         if (!Instant.now().isBefore(p.expires())) throw new UnauthenticatedException();
         var context = customers.findById(p.customer()).filter(c -> c.getUser().getId() == p.user()
                 && c.revision() == p.revision() && enabled(c)).flatMap(CustomerContexts::of);

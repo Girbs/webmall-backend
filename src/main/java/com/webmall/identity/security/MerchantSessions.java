@@ -1,5 +1,6 @@
 package com.webmall.identity.security;
 
+import com.webmall.shared.security.SessionPolicy;
 import com.webmall.company.api.CompanyLookup;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.identity.domain.CompanyUser;
@@ -24,7 +25,7 @@ import java.util.Optional;
 @Order(1)
 public class MerchantSessions implements CompanyContextResolver {
     private static final String KEY = MerchantSessions.class.getName();
-    private record Principal(long membership, long user, long company, long revision, Instant expires) {}
+    private record Principal(long membership, long user, long company, long revision, Instant expires) implements java.io.Serializable {}
     private final CompanyUserRepository memberships;
     private final CompanyLookup companies;
     private final PasswordEncoder encoder;
@@ -32,7 +33,10 @@ public class MerchantSessions implements CompanyContextResolver {
     private final Map<String, Integer> attempts = new HashMap<>();
     private Instant reset = Instant.EPOCH;
 
-    public MerchantSessions(CompanyUserRepository memberships, CompanyLookup companies, PasswordEncoder encoder) {
+    private final SessionPolicy policy;
+
+    public MerchantSessions(SessionPolicy policy, CompanyUserRepository memberships, CompanyLookup companies, PasswordEncoder encoder) {
+        this.policy = policy;
         this.memberships = memberships;
         this.companies = companies;
         this.encoder = encoder;
@@ -76,9 +80,9 @@ public class MerchantSessions implements CompanyContextResolver {
         var old = request.getSession(false);
         if (old != null) old.invalidate();
         var session = request.getSession(true);
-        session.setMaxInactiveInterval(900);
+        Instant expires = policy.start(session, "merchant");
         session.setAttribute(KEY, new Principal(owner.getId(), owner.getUser().getId(), owner.getCompanyId(),
-                owner.revision(), Instant.now().plusSeconds(28800)));
+                owner.revision(), expires));
     }
 
     @Override
@@ -87,6 +91,7 @@ public class MerchantSessions implements CompanyContextResolver {
         var session = request.getSession(false);
         if (session == null || !(session.getAttribute(KEY) instanceof Principal p)) return Optional.empty();
         checkTransport(request);
+        SessionPolicy.check(request.getSession(false));
         if (!Instant.now().isBefore(p.expires())) throw new UnauthenticatedException();
         var context = memberships.findById(p.membership())
                 .filter(m -> m.getCompanyId() == p.company() && m.getUser().getId() == p.user()

@@ -1,5 +1,6 @@
 package com.webmall.identity.web;
 
+import com.webmall.shared.security.SessionPolicy;
 import com.webmall.identity.api.SessionView;
 import com.webmall.identity.api.SessionView.BranchRole;
 import com.webmall.shared.security.CompanyContext;
@@ -29,14 +30,16 @@ import java.util.TreeMap;
 @RequestMapping("/webmall/api/v1/merchants")
 public class SessionController {
 
+    private final SessionPolicy policy;
     private final boolean mockAuthentication;
 
     private final MerchantSessions sessions;
 
     private final PasswordRecovery passwords;
 
-    public SessionController(MerchantSessions sessions, PasswordRecovery passwords,
+    public SessionController(SessionPolicy policy, MerchantSessions sessions, PasswordRecovery passwords,
                              @Value("${webmall.security.mock-auth.enabled:false}") boolean mockAuthentication) {
+        this.policy = policy;
         this.passwords = passwords;
         this.sessions = sessions;
         this.mockAuthentication = mockAuthentication;
@@ -73,6 +76,13 @@ public class SessionController {
         passwords.change(context, body.currentPassword(), body.newPassword());
         var session = request.getSession(false);
         if (session != null) session.invalidate();
+    }
+
+    @PostMapping(value="/me/activity", consumes="application/json")
+    public SessionPolicy.Window activity(HttpServletRequest request,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue="false") boolean pos) {
+        CompanyContextHolder.require();
+        return policy.activity(request.getSession(false), pos ? "pos" : "merchant");
     }
 
     @GetMapping("/me/session")

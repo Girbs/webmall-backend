@@ -1,5 +1,7 @@
 package com.webmall.identity.web;
 
+import com.webmall.identity.service.RememberedDevices;
+import com.webmall.shared.security.SessionPolicy;
 import com.webmall.identity.security.CustomerSessions;
 import com.webmall.identity.security.MerchantSessions;
 import com.webmall.identity.service.CustomerAccess;
@@ -19,6 +21,8 @@ import java.util.Locale;
 @lombok.extern.slf4j.Slf4j
 @RequiredArgsConstructor
 public class CustomerAccessController {
+    private final SessionPolicy policy;
+    private final RememberedDevices devices;
     private final CustomerAccess access;
     private final CustomerSessions sessions;
 
@@ -27,7 +31,7 @@ public class CustomerAccessController {
                          @NotBlank @Size(min=8,max=256) String password,
                          @Size(max=36) String referral, @AssertTrue boolean acceptTerms) {}
     public record EmailRequest(@NotBlank @Email @Size(max=254) String email) {}
-    public record Credentials(@NotBlank @Email @Size(max=254) String email, @NotBlank @Size(max=256) String password) {}
+    public record Credentials(@NotBlank @Email @Size(max=254) String email, @NotBlank @Size(max=256) String password, boolean remember) {}
     public record Link(@NotNull @Pattern(regexp="[A-Za-z0-9_-]{43}") String token,
                        @NotBlank @Size(min=8,max=256) String password) {}
     public record Change(@NotBlank @Size(max=256) String current, @NotBlank @Size(min=8,max=256) String password) {}
@@ -42,7 +46,7 @@ public class CustomerAccessController {
     @ModelAttribute
     void secure(HttpServletRequest request, HttpServletResponse response) {
         MerchantSessions.checkTransport(request);
-        if (!request.getRequestURI().endsWith("/logout")) access.limitSource(request.getRemoteAddr());
+        if (!request.getRequestURI().endsWith("/logout") && !request.getRequestURI().endsWith("/activity")) access.limitSource(request.getRemoteAddr());
         response.setHeader("Cache-Control", "no-store");
     }
 
@@ -75,17 +79,18 @@ public class CustomerAccessController {
     }
 
     @PostMapping("/me/password")
-    public void change(@Valid @RequestBody Change data, HttpServletRequest request) {
+    public void change(@Valid @RequestBody Change data, HttpServletRequest request, HttpServletResponse response) {
         access.change(CustomerContextHolder.require().customerId(), data.current(), data.password());
-        logout(request);
+        logout(request, response);
     }
 
     @PostMapping("/login")
-    public void login(@Valid @RequestBody Credentials data, HttpServletRequest request) {
+    public void login(@Valid @RequestBody Credentials data, HttpServletRequest request, HttpServletResponse response) {
         String email = data.email().toLowerCase(Locale.ROOT);
         access.limit("login:" + email);
         try {
-            sessions.login(request, email, data.password());
+            var customer = sessions.login(request, email, data.password());
+            devices.login(request, response, customer, data.remember());
             log.info("Customer signed in");
         } catch (com.webmall.shared.security.UnauthenticatedException denied) {
             log.warn("Customer sign-in denied");
@@ -93,8 +98,20 @@ public class CustomerAccessController {
         }
     }
 
+    @PostMapping(value="/resume", consumes="application/json")
+    public void resume(HttpServletRequest request, HttpServletResponse response) {
+        devices.resume(request, response);
+    }
+
+    @PostMapping(value="/me/activity", consumes="application/json")
+    public SessionPolicy.Window activity(HttpServletRequest request) {
+        CustomerContextHolder.require();
+        return policy.activity(request.getSession(false), "customer");
+    }
+
     @PostMapping("/logout")
-    public void logout(HttpServletRequest request) {
+    public void logout(HttpServletRequest request, HttpServletResponse response) {
+        devices.forget(request, response);
         if (CustomerSessions.signedIn(request)) request.getSession(false).invalidate();
     }
 }

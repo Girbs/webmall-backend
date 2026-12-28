@@ -18,6 +18,7 @@
 		<aws.sdk.version>2.61.7</aws.sdk.version>
 	</properties>
 	<dependencies>
+		<dependency><groupId>org.springframework.session</groupId><artifactId>spring-session-jdbc</artifactId></dependency>
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>sesv2</artifactId>
