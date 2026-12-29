@@ -33,6 +33,7 @@ public class BusinessEvents {
     private final ServiceOrders orders;
     private final PaymentRepository payments;
     private final CompanyLookup companies;
+    private final com.webmall.rewards.RewardService rewards;
 
     public record Tier(@NotBlank @Size(max=80) String name,
                        @NotNull @Positive @Digits(integer=8,fraction=2) BigDecimal price) {}
@@ -44,7 +45,8 @@ public class BusinessEvents {
     public record Option(long id,String name,BigDecimal price) {}
     public record Event(long id,String name,String description,String category,String image,String venue,String zone,
             Instant starts,Instant ends,String mode,String externalUrl,String currency,String merchant,String slug,
-            boolean published,String privateKey,int capacity,int registered,List<Option> tiers,long revision,boolean ticketTermsLocked) {}
+            boolean published,String privateKey,int capacity,int registered,List<Option> tiers,long revision,boolean ticketTermsLocked,
+            Map<Long,com.webmall.rewards.RewardService.Offer> offers) {}
     public record Registration(long tier,String invite) {}
     public record Pass(long id,String name,String tier,Long orderId,String credential,String status,Instant starts,String venue) {}
     public record Scan(@NotBlank @Size(max=36) String credential) {}
@@ -253,14 +255,30 @@ public class BusinessEvents {
             +(company!=null?"e.company_id=? order by e.starts desc":PUBLIC+
                 " and (?='' or c.storefront_slug=?) and (e.private_key is null or e.private_key=?) order by e.starts")+" limit 100");
         if (company!=null) query.param(company); else query.params(slug,slug,invite);
-        return query.query((r,i)-> {
+        var events=query.query((r,i)-> {
             long id=r.getLong("id");
             return new Event(id,r.getString("name"),r.getString("description"),r.getString("category"),photoUrl(r.getString("image")),
                 r.getString("venue"),r.getString("zone"),r.getTimestamp("starts").toInstant(),r.getTimestamp("ends").toInstant(),
                 r.getString("mode"),r.getString("external_url"),r.getString("currency"),r.getString("display_name"),
                 r.getString("storefront_slug"),r.getBoolean("published"),company==null?null:r.getString("private_key"),
-                r.getInt("capacity"),count(id),options(id),r.getLong("revision"),company!=null && hasAdmissions(id));
+                r.getInt("capacity"),count(id),options(id),r.getLong("revision"),company!=null && hasAdmissions(id),Map.of());
         }).list();
+        if (company!=null) return events;
+        // Public listings show the same automatic event promotion that registration will apply to a paid ticket.
+        var owners=new HashMap<Long,Long>();
+        db.sql("select id,company_id from business_event where id in (:ids)").param("ids",events.isEmpty()?List.of(-1L):events.stream().map(Event::id).toList())
+            .query((r,i)->{owners.put(r.getLong(1),r.getLong(2));return 0;}).list();
+        var listed=new ArrayList<com.webmall.rewards.RewardService.Listed>();
+        for (var e:events) if ("PAID".equals(e.mode()) && owners.containsKey(e.id()))
+            for (var tier:e.tiers()) listed.add(new com.webmall.rewards.RewardService.Listed(tier.id(),owners.get(e.id()),e.currency(),tier.price(),null,e.id()));
+        var offers=rewards.offers("EVENT",listed);
+        return events.stream().map(e->{
+            var mine=new HashMap<Long,com.webmall.rewards.RewardService.Offer>();
+            e.tiers().forEach(t->{ if (offers.containsKey(t.id())) mine.put(t.id(),offers.get(t.id())); });
+            return new Event(e.id(),e.name(),e.description(),e.category(),e.image(),e.venue(),e.zone(),e.starts(),e.ends(),e.mode(),
+                e.externalUrl(),e.currency(),e.merchant(),e.slug(),e.published(),e.privateKey(),e.capacity(),e.registered(),e.tiers(),
+                e.revision(),e.ticketTermsLocked(),mine);
+        }).toList();
     }
 
     @PostMapping("/customers/me/events/{id}")

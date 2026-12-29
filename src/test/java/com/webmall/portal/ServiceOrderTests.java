@@ -76,6 +76,88 @@ class ServiceOrderTests extends OrderTestSupport {
         assertThat(jdbc.queryForObject("select count(*) from order_line where order_id=? and stock_id is null",Integer.class,Long.valueOf(order))).isOne();
     }
 
+    @Test void directServiceListingShowsTheSamePromotionTheOrderReceives() throws Exception {
+        long company=companyId(OWNER);
+        jdbc.update("update company set offers_services=true,storefront_published=true,directory_visible=true where id=?",company);
+        jdbc.update("""
+            insert into company_license(company_id,license_id,status)
+            select ?,id,'ACTIVE' from license where code='SERVICES'
+            and not exists(select 1 from company_license where company_id=? and license_id=license.id)
+            """,company,company);
+        var slug=fetch("/me",OWNER).get("storefrontSlug").asText();
+        var currency=fetch("/me",OWNER).get("currency").asText();
+        var id=json.readTree(mvc.perform(as(post(BASE+"/me/products"),OWNER,"""
+            {"name":"Coaching","sku":"COACH-PROMO","online":true,"productType":"SERVICE","pricingModel":"FIXED","salePrice":40}
+            """)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        String listing="/webmall/api/v1/marketplace/services?slug="+slug;
+        var get=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(listing);
+        var before=json.readTree(mvc.perform(get).andReturn().getResponse().getContentAsString()).get(0);
+        assertThat(before.get("price").decimalValue()).isEqualByComparingTo("40");
+        assertThat(before.get("offer").isNull()).isTrue();
+        mvc.perform(as(post(BASE+"/me/promotions"),OWNER,"""
+            {"name":"Service offer","productId":%d,"currency":"%s","offering":"SERVICE",
+             "startsAt":"2020-01-01T00:00:00Z","percentOff":10}
+            """.formatted(id,currency))).andExpect(status().isOk());
+        var offer=json.readTree(mvc.perform(get).andReturn().getResponse().getContentAsString()).get(0).get("offer");
+        assertThat(offer.get("price").decimalValue()).isEqualByComparingTo("36");
+        assertThat(offer.get("saving").decimalValue()).isEqualByComparingTo("4");
+        assertThat(offer.get("limited").asBoolean()).isFalse();
+        String body=json.writeValueAsString(java.util.Map.of("requestKey",java.util.UUID.randomUUID(),"price",40,"currency",currency));
+        var order=mvc.perform(as(post("/webmall/api/v1/customers/me/services/"+id+"/purchase"),shopper(),body))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(jdbc.queryForObject("select subtotal from sales_order where id=?",java.math.BigDecimal.class,Long.valueOf(order)))
+            .isEqualByComparingTo(offer.get("price").decimalValue());
+    }
+
+    @Test void quoteServicesNeverCarryAPromotion() throws Exception {
+        long company=companyId(OWNER);
+        jdbc.update("update company set offers_services=true,storefront_published=true,directory_visible=true where id=?",company);
+        jdbc.update("""
+            insert into company_license(company_id,license_id,status)
+            select ?,id,'ACTIVE' from license where code='SERVICES'
+            and not exists(select 1 from company_license where company_id=? and license_id=license.id)
+            """,company,company);
+        var slug=fetch("/me",OWNER).get("storefrontSlug").asText();
+        mvc.perform(as(post(BASE+"/me/products"),OWNER,"""
+            {"name":"Audit","sku":"AUDIT-QUOTE","online":true,"productType":"SERVICE","pricingModel":"QUOTE"}
+            """)).andExpect(status().isCreated());
+        mvc.perform(as(post(BASE+"/me/promotions"),OWNER,"""
+            {"name":"Everything","currency":"%s","offering":"SERVICE","startsAt":"2020-01-01T00:00:00Z","percentOff":10}
+            """.formatted(fetch("/me",OWNER).get("currency").asText()))).andExpect(status().isOk());
+        var listed=json.readTree(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+            .get("/webmall/api/v1/marketplace/services?slug="+slug)).andReturn().getResponse().getContentAsString()).get(0);
+        assertThat(listed.get("directSale").asBoolean()).isFalse();
+        assertThat(listed.get("offer").isNull()).isTrue();
+    }
+
+    @Test void eventListingShowsTheTierPromotionTheTicketOrderReceives() throws Exception {
+        var company=companyId(OWNER);
+        jdbc.update("update company set directory_visible=true,storefront_published=true where id=?",company);
+        jdbc.update("insert into company_license(company_id,license_id,status) select ?,id,'ACTIVE' from license where code='EVENTS'",company);
+        var currency=fetch("/me",OWNER).get("currency").asText();
+        String events=BASE+"/me/events";
+        var id=mvc.perform(as(post(events),OWNER,"""
+            {"name":"Gala","category":"Music","description":"Live","venue":"Hall","zone":"UTC",
+            "starts":"2099-01-01T10:00:00Z","ends":"2099-01-01T12:00:00Z","mode":"PAID","capacity":5,
+            "tiers":[{"name":"General","price":20}]}
+            """)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mvc.perform(as(post(events+"/"+id+"/publication?published=true"),OWNER,"{}")).andExpect(status().isOk());
+        var get=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/webmall/api/v1/marketplace/events");
+        var plain=json.readTree(mvc.perform(get).andReturn().getResponse().getContentAsString()).get(0);
+        long tier=plain.at("/tiers/0/id").asLong();
+        assertThat(plain.get("offers").isEmpty()).isTrue();
+        mvc.perform(as(post(BASE+"/me/promotions"),OWNER,"""
+            {"name":"Early bird","eventId":%s,"currency":"%s","offering":"EVENT",
+             "startsAt":"2020-01-01T00:00:00Z","percentOff":25}
+            """.formatted(id,currency))).andExpect(status().isOk());
+        var offer=json.readTree(mvc.perform(get).andReturn().getResponse().getContentAsString()).at("/0/offers/"+tier);
+        assertThat(offer.get("price").decimalValue()).isEqualByComparingTo("15");
+        assertThat(offer.get("saving").decimalValue()).isEqualByComparingTo("5");
+        mvc.perform(as(post("/webmall/api/v1/customers/me/events/"+id),shopper(),"{\"tier\":"+tier+"}")).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select subtotal from sales_order where order_type='SERVICE' and company_id=? order by id desc limit 1",
+            java.math.BigDecimal.class,company)).isEqualByComparingTo(offer.get("price").decimalValue());
+    }
+
     @Test void invitationOnlyWorkshopDoesNotLeakThroughDiscovery() throws Exception {
         var company=companyId(OWNER);
         jdbc.update("update company set directory_visible=true,storefront_published=true where id=?",company);

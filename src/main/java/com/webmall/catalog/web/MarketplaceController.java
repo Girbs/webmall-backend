@@ -89,7 +89,7 @@ public class MarketplaceController {
     }
 
     public record Offering(long id,String slug,String merchant,String name,String description,String imageUrl,
-                           String pricingModel,BigDecimal price,String currency,boolean bookingRequired,Integer durationMinutes,String serviceLocation,boolean directSale) {}
+                           String pricingModel,BigDecimal price,String currency,boolean bookingRequired,Integer durationMinutes,String serviceLocation,boolean directSale,Offer offer) {}
 
     @GetMapping("/services")
     public List<Offering> services(@RequestParam(defaultValue="") String slug) {
@@ -106,10 +106,23 @@ public class MarketplaceController {
               and (not p.booking_required or exists(select 1 from company_feature f where f.company_id=c.id and f.code='SCHEDULING'))
               and """ + " " + DIRECTORY + " order by p.id desc limit 200").params(slug,slug)
             .query((r,i)->new Offering(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
-                r.getString(6),r.getString(7),r.getBigDecimal(8),r.getString(9),r.getBoolean(10),r.getObject(11,Integer.class),r.getString(12),r.getBoolean(13))).list();
+                r.getString(6),r.getString(7),r.getBigDecimal(8),r.getString(9),r.getBoolean(10),r.getObject(11,Integer.class),r.getString(12),r.getBoolean(13),null)).list();
         var covers=images.primaryUrls(rows.stream().map(Offering::id).toList());
+        // Only fixed-price direct purchases are discounted at order time, so only they may show a promotion.
+        var direct=rows.stream().filter(o->o.directSale() && o.price()!=null).toList();
+        Map<Long,Offer> offers=Map.of();
+        if(!direct.isEmpty()) {
+            record Owner(long id,long companyId) {}
+            var owners=new HashMap<Long,Long>();
+            db.sql("select id,company_id from product where id in (:ids)").param("ids",direct.stream().map(Offering::id).toList())
+                .query(Owner.class).list().forEach(o->owners.put(o.id(),o.companyId()));
+            offers=rewards.offers("SERVICE",direct.stream().filter(o->owners.containsKey(o.id()))
+                .map(o->new RewardService.Listed(o.id(),owners.get(o.id()),o.currency(),o.price(),o.id(),null)).toList());
+        }
+        final var live=offers;
         return rows.stream().map(o -> new Offering(o.id(),o.slug(),o.merchant(),o.name(),o.description(),
-            covers.getOrDefault(o.id(),o.imageUrl()),o.pricingModel(),o.price(),o.currency(),o.bookingRequired(),o.durationMinutes(),o.serviceLocation(),o.directSale())).toList();
+            covers.getOrDefault(o.id(),o.imageUrl()),o.pricingModel(),o.price(),o.currency(),o.bookingRequired(),o.durationMinutes(),o.serviceLocation(),o.directSale(),
+            o.directSale() ? live.get(o.id()) : null)).toList();
     }
 
     public record Directory(List<Seller> items, boolean more, long total, List<String> cities) {}

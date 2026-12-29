@@ -188,6 +188,29 @@ public class RewardService {
         return offers;
     }
 
+    /** A fixed-price service, or one ticket tier of an event, that may carry an automatic promotion. */
+    public record Listed(long key,long companyId,String currency,BigDecimal price,Long productId,Long eventId) {}
+
+    // Read-only projection for services and event tickets. It uses the same rules and rounding as apply(),
+    // so the displayed price is the price the order will be given. These offerings have no stock lots.
+    @Transactional(readOnly=true)
+    public Map<Long,Offer> offers(String offering,Collection<Listed> items) {
+        if(items.isEmpty()) return Map.of();
+        var rules=db.sql(LIVE+" and r.offering=?"+PRIORITY).param(offering).query(Reward.class).list();
+        if(rules.isEmpty()) return Map.of();
+        var offers=new HashMap<Long,Offer>();
+        for(var item:items) {
+            if(item.price.signum()<=0) continue;
+            var matching=rules.stream().filter(r->r.eventId==null || r.eventId.equals(item.eventId)).toList();
+            var applied=savings(matching,item.companyId,item.currency,item.productId==null?-1L:item.productId,null,item.price);
+            if(applied.isEmpty()) continue;
+            var saving=applied.stream().map(Saving::amount).reduce(BigDecimal.ZERO,BigDecimal::add);
+            var end=applied.stream().map(a->a.reward.endsAt).filter(Objects::nonNull).min(Instant::compareTo).orElse(null);
+            offers.put(item.key,new Offer(item.price.subtract(saving),saving,false,end));
+        }
+        return offers;
+    }
+
     public void apply(SalesOrder order,CompanyView company) {
         apply(order,company,"PHYSICAL",null);
     }
