@@ -107,7 +107,7 @@ class PlatformRewardsTests extends OrderTestSupport {
         String code = "LIMIT" + System.nanoTime() % 100000;
         var setting = new Rewards.Setting(java.util.UUID.fromString(id), "Limited", "PROMOTION", "CAD", 0,
                 java.math.BigDecimal.ONE, new java.math.BigDecimal("5"), code, false, true, 5,
-                java.time.Instant.now().minusSeconds(60), null, 1);
+                java.time.Instant.now().minusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.MILLIS), null, 1);
         rewards.configure(1L, setting);
         rewards.configure(1L, setting);
         assertThat(jdbc.queryForObject("select count(*) from platform_audit where action='Reward rule' and details like ?",
