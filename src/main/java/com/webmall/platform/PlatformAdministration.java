@@ -33,7 +33,7 @@ public class PlatformAdministration {
                              @NotNull @Pattern(regexp="ACTIVE|SUSPENDED|REVOKED") String status) {}
     public record Settings(@NotNull Long version, @NotNull CompanyStatus status, @NotNull Boolean verified,
                            @NotNull Set<@NotNull BusinessCategory> categories) {}
-    public record License(String code, String name, Timestamp startAt, Timestamp endAt, String status, boolean effective) {}
+    public record License(String code, String name, Timestamp startAt, Timestamp endAt, String status, boolean effective, Timestamp additionalStart, Timestamp additionalEnd) {}
     public record Member(long id, String email, String status, boolean owner, long version) {}
     public record Membership(@NotNull Long version, @NotNull @Pattern(regexp="ACTIVE|INACTIVE") String status) {}
     public record Change(long id, long actorId, String action, String details, Timestamp createdAt) {}
@@ -46,11 +46,14 @@ public class PlatformAdministration {
             db.queryForObject("select verified from company where id=?", Boolean.class, id),
             db.query("""
                 select l.code,l.name,c.start_at,c.end_at,c.status,
-                       exists(select 1 from active_license a where a.company_id=c.company_id and a.code=l.code)
+                       exists(select 1 from active_license a where a.company_id=c.company_id and a.code=l.code),
+                       t.start_at,t.end_at
                 from license l left join company_license c on c.license_id=l.id and c.company_id=?
+                left join migrated_service_term t on t.company_id=c.company_id and l.code='SERVICES'
+                  and not t.superseded and (t.end_at is null or t.end_at>current_timestamp)
                 where l.active order by l.name
                 """, (r,i) -> new License(r.getString(1),r.getString(2),r.getTimestamp(3),
-                    r.getTimestamp(4),r.getString(5),r.getBoolean(6)), id),
+                    r.getTimestamp(4),r.getString(5),r.getBoolean(6),r.getTimestamp(7),r.getTimestamp(8)), id),
             db.query("""
                 select m.id,u.email,m.status,p.audience,m.version from company_user m join app_user u on u.id=m.user_id
                 left join permission_set p on p.id=m.permission_set_id
@@ -85,6 +88,9 @@ public class PlatformAdministration {
             throw new BusinessRuleException("License expiry must follow its start");
         var licenses = db.queryForList("select id from license where code=? and active", Long.class, change.code());
         if (licenses.isEmpty()) throw new BusinessRuleException("Unknown license");
+        if ("SERVICES".equals(change.code())) {
+            db.update("update migrated_service_term set superseded=true where company_id=?",id);
+        }
         long license = licenses.get(0);
         var start = Timestamp.from(change.startAt());
         var end = change.endAt()==null ? null : Timestamp.from(change.endAt());

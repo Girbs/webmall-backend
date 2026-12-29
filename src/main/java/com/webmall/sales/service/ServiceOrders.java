@@ -198,7 +198,7 @@ public class ServiceOrders {
         var ctx = CompanyContextHolder.require();
         var order = orders.findForUpdateOfCompany(id,ctx.companyId()).orElseThrow(() -> new NotFoundException("Order",id));
         staff.requireBranchPermission(ORDER_MANAGE,order.getBranchId());
-        check((ctx.features().contains("SERVICES") || ctx.features().contains("ENTERTAINMENT")) && List.of("SERVICE","BOOKING","MIXED").contains(order.getOrderType()),"Service access required");
+        check(ctx.features().contains("SERVICES") && List.of("SERVICE","BOOKING","MIXED").contains(order.getOrderType()),"Service access required");
         return order;
     }
 

@@ -152,8 +152,7 @@ public class MarketplaceController {
                 + " and (:city='' or exists (select 1 from branch where company_id=c.id and "
                 + RETAIL + " and trim(city)=:city))";
         if (!area.isEmpty()) {
-            filters += " and c.storefront_published and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='"
-                    + ("SERVICES".equals(area) ? "SERVICES" : "ENTERTAINMENT") + "')";
+            filters += " and c.storefront_published and exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SERVICES')";
             filters += "SERVICES".equals(area) ? " and c.offers_services" : """
                     and exists(select 1 from company_category cc join product_category k on k.id=cc.category_id
                     where cc.company_id=c.id and k.status='ACTIVE' and k.slug in ('business-entertainment','business-music'))

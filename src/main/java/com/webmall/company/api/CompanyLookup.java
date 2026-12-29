@@ -12,8 +12,8 @@ public interface CompanyLookup {
     String DIRECTORY = "c.status='ACTIVE' and ((c.sells_online and " + COMMERCE + ") or "
             + "(c.directory_visible and c.storefront_published and exists (select 1 from company_feature cf where cf.company_id=c.id and cf.code='PRESENCE')))";
     String REQUESTS = "c.storefront_published and c.offers_services and exists(select 1 from company_feature cf "
-            + "where cf.company_id=c.id and cf.code in ('SERVICES','ENTERTAINMENT'))";
-    default boolean acceptsRequests(long id) { return licensed(id,"SERVICES") || licensed(id,"ENTERTAINMENT"); }
+            + "where cf.company_id=c.id and cf.code='SERVICES')";
+    default boolean acceptsRequests(long id) { return licensed(id,"SERVICES"); }
     boolean licensed(long companyId, String feature);
     String SELLER_KEY = "c.storefront_slug";
 

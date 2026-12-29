@@ -204,10 +204,10 @@ class ServiceOrderTests extends OrderTestSupport {
         jdbc.update("update company set storefront_published=true,sells_online=true,offers_services=true where id=?",company);
         jdbc.update("""
             insert into company_license(company_id,license_id,status)
-            select ?,id,'ACTIVE' from license where code in ('ENTERTAINMENT','SCHEDULING')
+            select ?,id,'ACTIVE' from license where code in ('SERVICES','SCHEDULING')
             and not exists(select 1 from company_license where company_id=? and license_id=license.id)
             """,company,company);
-        jdbc.update("update company_license set status='SUSPENDED' where company_id=? and license_id=(select id from license where code='SERVICES')",company);
+        jdbc.update("update company_license set status='ACTIVE' where company_id=? and license_id=(select id from license where code='SERVICES')",company);
         var slug=fetch("/me",OWNER).get("storefrontSlug").asText();
         var customer=shopper();
         mvc.perform(as(post(BASE+"/me/resources"),OWNER,"""

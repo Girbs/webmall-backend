@@ -54,6 +54,9 @@ class PlatformDirectoryTests extends PortalApiTestSupport {
             """;
         String future="2099-01-01T00:00:00Z";
         String first=body.formatted(version,"ACTIVE",future);
+        assertThat(detail.path("licenses").toString()).doesNotContain("ENTERTAINMENT");
+        mvc.perform(post(path+"/licenses").secure(true).session(session).contentType("application/json")
+                .content(first.replace("SERVICES","ENTERTAINMENT"))).andExpect(status().is4xxClientError());
         mvc.perform(post(path+"/licenses").secure(true).header("X-Mock-User",OWNER)
                 .contentType("application/json").content(first)).andExpect(status().isUnauthorized());
         for (String state : java.util.List.of("ACTIVE","SUSPENDED","EXPIRED","REVOKED")) {

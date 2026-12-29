@@ -22,13 +22,16 @@ The existing INDIVIDUAL merchant type allows a personal legal name without incor
 
 The session interceptor intersects license features with the existing owner and per-branch permissions on every merchant request. Portal navigation uses the session feature list. Reload the session after a corporate change. Category membership never grants permissions.
 
+Entertainment and Music are business categories. The Entertainment directory requires a published, eligible profile, an active category of Entertainment or Music and Services access. Enable Services & bookings for inquiries. Events and Scheduling remain separately licensed.
+
+V57 moves standalone Entertainment assignments to Services with their original dates and status. Where both existed, an active unexpired Entertainment assignment supplies an additional Services term for its original dates. The next explicit Services assignment replaces both terms. V58 converts PostgreSQL feature bundles. Back up the database before migration and deploy the backend before the portal.
+
 | Feature | Behavior |
 | --- | --- |
 | PRESENCE | Directory-only publication when both profile publication and directory visibility are enabled |
 | COMMERCE | Online sales, commercial products and shared catalog and orders |
 | SERVICES | Service catalog, direct inquiries, quotations and shared orders |
 | SCHEDULING | Company administrator calendar, availability checks and booking holds |
-| ENTERTAINMENT | Published entertainment or music discovery |
 | INVENTORY | Stock, suppliers, transfers, adjustments, counts and receptions |
 | POS | Checkout with Commerce and existing branch, stock, payment and shipment permissions |
 | FINANCE | Payment access and deposit proposals |
