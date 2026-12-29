@@ -23,13 +23,18 @@ public class RewardService {
     public record Create(@NotBlank @Size(max=120) String name, Long companyId, Long productId, Long stockId,
                          @NotNull @Pattern(regexp="[A-Z]{3}") String currency,
                          @NotNull @DecimalMin("0.0001") @DecimalMax("99.9999") @Digits(integer=2,fraction=4) BigDecimal percentOff,
-                         @NotNull Instant startsAt, Instant endsAt, boolean combinable, @Min(0) @Max(999) int priority) {}
+                         @NotNull Instant startsAt, Instant endsAt, boolean combinable, @Min(0) @Max(999) int priority,
+                         @Pattern(regexp="PHYSICAL|SERVICE|EVENT") String offering,Long eventId) {
+        public Create { if(offering==null) offering="PHYSICAL"; }
+    }
     public record Reward(long id,String name,String ownerType,Long companyId,Long productId,Long stockId,
                          String scope,String currency,BigDecimal percentOff,Instant startsAt,Instant endsAt,
-                         boolean combinable,int priority,boolean enabled) {}
+                         boolean combinable,int priority,boolean enabled,String offering,Long eventId) {}
     public record Target(long productId,String name,Long stockId,String reference,BigDecimal price,BigDecimal cost,BigDecimal available) {}
     public record Entry(long id,String name,String kind,String funding,String reference,String currency,BigDecimal amount,Instant createdAt) {}
-    public record Report(List<Reward> rewards,List<Entry> transactions) {}
+    public record Settlement(String currency,BigDecimal payable,BigDecimal merchantDiscount,BigDecimal platformFunding,
+                             BigDecimal voucherCredit,BigDecimal pointsCredit,BigDecimal restoredCredit,BigDecimal refunded,BigDecimal netEntitlement) {}
+    public record Report(List<Reward> rewards,List<Entry> transactions,List<Settlement> settlements) {}
     private static void check(boolean valid,String message) {
         if (!valid) throw new BusinessRuleException(message);
     }
@@ -49,24 +54,41 @@ public class RewardService {
             .filter(t->t.available.signum()>0 && t.price.signum()>0).toList();
     }
 
+    public record Offering(long id,String name,String type) {}
+    public List<Offering> offerings(long company) {
+        return db.sql("""
+            select id,name,'SERVICE' as type from product where company_id=? and product_type='SERVICE'
+            and status='ACTIVE' and online and not internal_service and not varied and not booking_required and pricing_model='FIXED'
+            union all
+            select id,name,'EVENT' as type from business_event where company_id=? and published
+            and private_key is null and ends>current_timestamp order by name
+            """).params(company,company).query(Offering.class).list();
+    }
+
     public void create(Long tenant,long actor,Create c) {
         check(tenant==null || c.companyId==null,"The merchant is determined by your session.");
         Long company=tenant==null ? c.companyId : tenant;
         check(c.endsAt==null || c.endsAt.isAfter(c.startsAt),"End must follow start.");
         check(c.stockId==null || c.productId!=null,"Select a product for this lot.");
         check(c.productId==null || company!=null,"Select the merchant first.");
+        check(c.stockId==null || c.offering.equals("PHYSICAL"),"Only physical products have lots.");
+        check(c.eventId==null || (company!=null && c.offering.equals("EVENT")),"Select the event merchant.");
+        check(!c.offering.equals("EVENT") || c.productId==null,"Events cannot target products.");
         if(company!=null) {
             check(db.sql("select count(*) from company where id=? and currency=? and status='ACTIVE'")
                 .params(company,c.currency).query(Long.class).single()==1,"Check company and currency.");
-            if(c.productId!=null) check(targets(company).stream().anyMatch(t->c.productId==t.productId &&
+            Long target=c.eventId==null?c.productId:c.eventId;
+            if(!c.offering.equals("PHYSICAL") && target!=null)
+                check(offerings(company).stream().anyMatch(o->o.type.equals(c.offering) && o.id==target),"Offering unavailable.");
+            else if(c.productId!=null) check(targets(company).stream().anyMatch(t->c.productId==t.productId &&
                 (c.stockId==null || c.stockId.equals(t.stockId))),"Select available stock for this company and product.");
         }
         String scope=company==null?"MARKETPLACE":c.productId==null?"COMPANY":c.stockId==null?"PRODUCT":"STOCK";
         db.sql("""
             insert into reward(name,owner_type,company_id,product_id,stock_id,scope,currency,percent_off,
-            starts_at,ends_at,combinable,priority,created_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            starts_at,ends_at,combinable,priority,created_by,offering,event_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """).params(c.name.trim(),tenant==null?"WEBMALL":"MERCHANT",company,c.productId,c.stockId,scope,
-                c.currency,c.percentOff,java.sql.Timestamp.from(c.startsAt),c.endsAt==null?null:java.sql.Timestamp.from(c.endsAt),c.combinable,c.priority,actor).update();
+                c.currency,c.percentOff,java.sql.Timestamp.from(c.startsAt),c.endsAt==null?null:java.sql.Timestamp.from(c.endsAt),c.combinable,c.priority,actor,c.offering,c.eventId).update();
     }
 
     public Report report(Long tenant) {
@@ -76,7 +98,14 @@ public class RewardService {
             select t.id,r.name,t.kind,t.funding,o.reference,t.currency,t.amount,t.created_at
             from reward_transaction t join reward r on r.id=t.reward_id join sales_order o on o.id=t.order_id
             """+(tenant==null?"":" where t.company_id="+tenant)+" order by t.id desc limit 200").query(Entry.class).list();
-        return new Report(rules,entries);
+        String summary="""
+            select currency,sum(payable) payable,sum(merchant_discount) merchant_discount,
+            sum(platform_funding) platform_funding,sum(voucher_credit) voucher_credit,sum(points_credit) points_credit,
+            sum(restored_credit) restored_credit,sum(refunded) refunded,sum(net_entitlement) net_entitlement from reward_reconciliation
+            """;
+        var totals=db.sql(summary+(tenant==null?"":" where company_id=:company")+" group by currency order by currency");
+        if(tenant!=null) totals=totals.param("company",tenant);
+        return new Report(rules,entries,totals.query(Settlement.class).list());
     }
 
     public void enable(Long tenant,long actor,long id,boolean enabled) {
@@ -118,7 +147,7 @@ public class RewardService {
     public Map<Long,Offer> offers(Collection<Long> products) {
         if(products.isEmpty()) return Map.of();
         var rules=db.sql(LIVE+"""
-            and (r.company_id is null or r.company_id in (select company_id from product where id in (:products)))
+            and r.offering='PHYSICAL' and (r.company_id is null or r.company_id in (select company_id from product where id in (:products)))
             and (r.product_id is null or r.product_id in (:products))
             """+PRIORITY).param("products",products).query(Reward.class).list();
         if(rules.isEmpty()) return Map.of();
@@ -151,8 +180,13 @@ public class RewardService {
     }
 
     public void apply(SalesOrder order,CompanyView company) {
-        var rules=db.sql(LIVE+" and r.currency=? and (r.company_id is null or r.company_id=?)"+PRIORITY)
-                .params(company.currency(),company.id()).query(Reward.class).list();
+        apply(order,company,"PHYSICAL",null);
+    }
+
+    public void apply(SalesOrder order,CompanyView company,String offering,Long event) {
+        var rules=db.sql(LIVE+" and r.offering=? and r.currency=? and (r.company_id is null or r.company_id=?)"+PRIORITY)
+                .params(offering,company.currency(),company.id()).query(Reward.class).list().stream()
+                .filter(rule->rule.eventId==null || rule.eventId.equals(event)).toList();
         if(rules.isEmpty()) return;
         BigDecimal merchant=BigDecimal.ZERO,platform=BigDecimal.ZERO;
         for(var line:order.getLines()) {

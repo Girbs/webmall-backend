@@ -75,16 +75,19 @@ public class PromotionCheckout {
         var first=request.orders.get(0);
         var gross=BigDecimal.ZERO;
         boolean automatic=false;
+        boolean allowsCoupons=true;
         for(var c:sorted.values()) {
             var quote=guest==null ? orders.quote(c.basket()) :
                     orders.guestQuote(new com.webmall.sales.web.GuestCheckoutController.Preview(guest.contact,c.basket()));
             if(!quote.currency().equals(c.currency()) || quote.total().compareTo(c.total())!=0)
                 throw new BusinessRuleException("Prices changed. Review your bag.");
-            if(!quote.allowsCoupons()) throw new BusinessRuleException("This promotion cannot be combined with coupons.");
+            allowsCoupons &= quote.allowsCoupons();
             automatic |= !quote.discounts().isEmpty();
             gross=gross.add(quote.total());
         }
         var discounts=rewards.price(user,request.codes,first.currency(),gross,"ONLINE",automatic);
+        boolean hasCoupon=rewards.hasCoupon(discounts.keySet());
+        if(hasCoupon && !allowsCoupons) throw new BusinessRuleException("This promotion cannot be combined with coupons.");
         if(request.approved==null) return new Result(discounts,List.of());
         if(!discounts.keySet().equals(request.approved.keySet()) ||
                 discounts.entrySet().stream().anyMatch(e->e.getValue().compareTo(request.approved.get(e.getKey()))!=0))
@@ -102,9 +105,15 @@ public class PromotionCheckout {
                 room=room.subtract(share);
             }
             var discount=c.total().subtract(room);
-            var order=guest==null ? orders.discounted(c,group,discount) :
+            var order=guest==null ? orders.discounted(c,group,discount,hasCoupon) :
                     orders.guestPlace(c,group,guest.buyer,guest.contact,discount);
-            shares.forEach((code,value)->rewards.redeem(code,order.id(),value));
+            shares.forEach((code,value)->{
+                if(code.startsWith("@POINTS-")) {
+                    var total=discounts.get(code);
+                    var before=total.subtract(unallocated.get(code)).subtract(value);
+                    rewards.settlePoints(user,first.currency(),code,total,before,value,order.id());
+                } else rewards.redeem(code,order.id(),value);
+            });
             if(guest==null) placed.add(order);
 
         }

@@ -48,6 +48,11 @@ public class PlatformController {
     private final RewardService campaigns;
     private final Rewards rewards;
 
+    @PostMapping(value="/rewards/credit",consumes="application/json")
+    public void credit(HttpServletRequest request,@Valid @RequestBody Rewards.Grant grant) {
+        rewards.grant(authenticatedOwner(request).getId(),grant);
+    }
+
     @PostMapping(value="/rewards/adjust",consumes="application/json")
     public Rewards.CustomerBalance adjust(HttpServletRequest request,@Valid @RequestBody Rewards.Adjustment data) {
         return rewards.adjust(authenticatedOwner(request).getId(),data);
@@ -68,6 +73,12 @@ public class PlatformController {
     public RewardService.Report promotions(HttpServletRequest request) {
         authenticatedOwner(request);
         return campaigns.report(null);
+    }
+
+    @GetMapping("/promotions/offerings")
+    public List<RewardService.Offering> offerings(HttpServletRequest request,@RequestParam long company) {
+        authenticatedOwner(request);
+        return campaigns.offerings(company);
     }
 
     @GetMapping("/promotions/targets")

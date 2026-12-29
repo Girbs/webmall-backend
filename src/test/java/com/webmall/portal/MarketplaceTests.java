@@ -632,7 +632,7 @@ class MarketplaceTests extends OrderTestSupport {
             .andReturn().getResponse().getContentAsString());
         long actor=jdbc.queryForObject("select created_by from reward where stock_id=?",Long.class,lot);
         campaigns.create(null,actor,new com.webmall.rewards.RewardService.Create("Marketplace",null,null,null,
-                currency,java.math.BigDecimal.TEN,java.time.Instant.EPOCH,null,true,1));
+                currency,java.math.BigDecimal.TEN,java.time.Instant.EPOCH,null,true,1,"PHYSICAL",null));
         var offer=campaigns.report(null).rewards().get(0);
         org.assertj.core.api.Assertions.assertThatThrownBy(()->campaigns.enable(-1L,actor,offer.id(),false))
                 .isInstanceOf(com.webmall.shared.exception.BusinessRuleException.class);
@@ -641,6 +641,16 @@ class MarketplaceTests extends OrderTestSupport {
         var balance=rewards.adjust(actor,adjustment);
         assertThat(rewards.adjust(actor,adjustment)).isEqualTo(balance);
         assertThat(balance.balance()).isGreaterThanOrEqualTo(35);
+        var gift=new com.webmall.rewards.Rewards.Grant(java.util.UUID.randomUUID(),user,"GIFT",currency,
+                java.math.BigDecimal.valueOf(200),"Service recovery");
+        rewards.grant(actor,gift);
+        rewards.grant(actor,gift);
+        long buyer=jdbc.queryForObject("select id from app_user where email=?",Long.class,user);
+        var credits=rewards.wallet(buyer).credits();
+        assertThat(credits).hasSize(1);
+        String code=credits.get(0).code();
+        assertThat(rewards.price(buyer,java.util.List.of(code),currency,java.math.BigDecimal.TEN,"ONLINE").get(code))
+                .isEqualByComparingTo("10");
         var original=quote.get("total").decimalValue();
         quote=json.readTree(mvc.perform(as(post(AUTH+"/me/orders/quote"),user,basket))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
@@ -648,13 +658,74 @@ class MarketplaceTests extends OrderTestSupport {
         String confirm="""
             {"basket":%s,"clientReference":"stock-offer","currency":"%s","total":%s}
             """.formatted(basket,currency,quote.get("total"));
-        for(int i=0;i<2;i++) mvc.perform(as(post(AUTH+"/me/orders/confirm"),user,confirm)).andExpect(status().isOk());
+        rewards.publish(new com.webmall.rewards.Rewards.Rule("test-checkout-points","POINTS_CONVERSION",currency,
+            java.time.Instant.now().minusSeconds(30),null,10,java.math.BigDecimal.ONE,java.math.BigDecimal.ZERO,
+            null,false,true,1,"Checkout points",null,"operator","ONLINE"));
+        var split=rewards.price(buyer,java.util.List.of("@POINTS-10",code),currency,java.math.BigDecimal.TEN,"ONLINE");
+        assertThat(split.get(code)).isEqualByComparingTo("9");
+        var payment="""
+            {"orders":[%s],"codes":["@POINTS-10","%s"],"approved":{"@POINTS-10":1,"%s":200}}
+            """.formatted(confirm,code,code);
+        for(int i=0;i<2;i++) mvc.perform(as(post(AUTH+"/me/orders/promotions"),user,payment))
+            .andExpect(status().isOk());
         assertThat(jdbc.queryForObject("select sum(amount) from reward_transaction t join order_line l on l.id=t.line_id where l.stock_id=? and t.funding='MERCHANT'",Integer.class,lot)).isEqualTo(360);
         long order=jdbc.queryForObject("select distinct order_id from reward_transaction where funding='MERCHANT' and reward_id in (select id from reward where stock_id=?)",Long.class,lot);
-        assertThat(jdbc.queryForObject("select platform_funding from reward_settlement where order_id=?",Integer.class,order)).isEqualTo(324);
+        assertThat(jdbc.queryForObject("select platform_funding from reward_settlement where order_id=?",Integer.class,order)).isEqualTo(525);
+        assertThat(rewards.wallet(buyer).balance()).isEqualTo(balance.balance()-10);
+        assertThat(rewards.wallet(buyer).credits().get(0).balance()).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("select voucher_credit from reward_reconciliation where order_id=?",Integer.class,order)).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select points_credit from reward_reconciliation where order_id=?",Integer.class,order)).isOne();
         rewards.release(order);
         rewards.release(order);
+        assertThat(rewards.wallet(buyer).credits().get(0).balance()).isEqualByComparingTo("200");
+        assertThat(rewards.wallet(buyer).balance()).isEqualTo(balance.balance());
         assertThat(jdbc.queryForObject("select count(*) from reward_transaction where order_id=? and kind='REVERSAL'",Integer.class,order)).isEqualTo(3);
     }
     @org.springframework.beans.factory.annotation.Autowired com.webmall.rewards.RewardService campaigns;
+
+    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager rewardEntityManager;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void voucherAndCashRefundOnExclusivePromotion() throws Exception {
+        long product=pricedProduct(OWNER,"UNIT","100");
+        stockIn(OWNER,defaultBranchId(OWNER),product,"3","2");
+        String user=shopper();
+        long buyer=jdbc.queryForObject("select id from app_user where email=?",Long.class,user);
+        long actor=jdbc.queryForObject("select id from app_user where email=?",Long.class,OWNER);
+        jdbc.update("update customer set verified_at=current_timestamp where user_id=?",buyer);
+        String currency=fetch("/me",OWNER).get("currency").asText();
+        rewards.grant(actor,new com.webmall.rewards.Rewards.Grant(java.util.UUID.randomUUID(),user,"REFUND",
+                currency,java.math.BigDecimal.TEN,"Credit"));
+        String voucher=rewards.wallet(buyer).credits().get(0).code();
+        campaigns.create(companyId(OWNER),actor,new com.webmall.rewards.RewardService.Create("Exclusive",
+                null,product,null,currency,java.math.BigDecimal.TEN,java.time.Instant.EPOCH,null,false,1,"PHYSICAL",null));
+        String basket="""
+            {"merchant":"%s","addressId":%d,"lines":[{"productId":%d,"quantity":1}]}
+            """.formatted(sellerKey(product),addressOf(user),product);
+        String path=AUTH+"/me/orders/";
+        var quote=json.readTree(mvc.perform(as(post(path+"quote"),user,basket))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.allowsCoupons").value(false))
+            .andReturn().getResponse().getContentAsString());
+        String checkout="""
+            {"orders":[{"basket":%s,"clientReference":"mixed","currency":"%s","total":%s}],
+             "codes":["%s"],"approved":{"%s":10}}
+            """.formatted(basket,currency,quote.get("total"),voucher,voucher);
+        var order=json.readTree(mvc.perform(as(post(path+"promotions"),user,checkout))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).at("/placed/0");
+        long id=order.get("id").asLong();
+        var payment=json.readTree(mvc.perform(as(post(BASE+"/me/orders/"+id+"/payments"),OWNER,
+            "{\"method\":\"CASH\",\"amount\":"+order.get("total")+"}")).andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString());
+        rewardEntityManager.flush();
+        rewardEntityManager.clear();
+        jdbc.update("update sales_order set stage='COMPLETED' where id=?",id);
+        long line=jdbc.queryForObject("select id from order_line where order_id=?",Long.class,id);
+        String refund="""
+            {"key":"half","lineId":%d,"amount":%s,"reason":"Half returned"}
+            """.formatted(line,order.get("total").decimalValue().divide(java.math.BigDecimal.valueOf(2)));
+        for(int i=0;i<2;i++) mvc.perform(as(post(BASE+"/me/payments/"+payment.get("id")+"/refunds"),OWNER,refund))
+            .andExpect(status().isOk());
+        assertThat(rewards.wallet(buyer).credits().get(0).balance()).isEqualByComparingTo("5");
+    }
 }

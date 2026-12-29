@@ -32,12 +32,14 @@ public class CustomerFulfilmentService {
     private final SalesOrderRepository orders;
     private final ShipmentRepository shipments;
     private final PaymentRepository payments;
+    private final com.webmall.rewards.Rewards rewards;
     private final ProductLookup products;
     private final CustomerAccessPolicy accessPolicy;
 
     public CustomerFulfilmentService(SalesOrderRepository orders, ShipmentRepository shipments,
                                      PaymentRepository payments, ProductLookup products,
-                                     CustomerAccessPolicy accessPolicy) {
+                                     CustomerAccessPolicy accessPolicy,com.webmall.rewards.Rewards rewards) {
+        this.rewards=rewards;
         this.orders = orders;
         this.shipments = shipments;
         this.payments = payments;
@@ -64,9 +66,13 @@ public class CustomerFulfilmentService {
     @Transactional(readOnly = true)
     public List<CustomerPaymentView> paymentsOf(Long orderId) {
         SalesOrder order = ownOrder(orderId);
+        var refunded=new java.util.HashMap<Long,java.math.BigDecimal>();
+        for(var refund:rewards.refunds(orderId))
+            refunded.merge(refund.paymentId(),refund.amount(),java.math.BigDecimal::add);
         return payments.findByCompanyIdAndOrderIdOrderByIdAsc(order.getCompanyId(), orderId).stream()
                 .map(p -> new CustomerPaymentView(p.getReference(), p.getMethod(), p.getStatus(), p.getAmount(),
-                        p.getCurrency(), p.getReceivedAt(), p.getVoidedAt())).toList();
+                        p.getCurrency(), p.getReceivedAt(), p.getVoidedAt(),
+                        refunded.getOrDefault(p.getId(),java.math.BigDecimal.ZERO))).toList();
     }
 
     private SalesOrder ownOrder(Long orderId) {

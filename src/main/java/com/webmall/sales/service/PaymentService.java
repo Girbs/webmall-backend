@@ -170,6 +170,23 @@ public class PaymentService {
         return new Recorded(toView(payment), true);
     }
 
+    @Transactional
+    public void refund(Long id,com.webmall.rewards.Rewards.Refund request) {
+        var ctx=CompanyContextHolder.require();
+        var payment=payments.findForUpdate(id,ctx.companyId()).orElseThrow(()->new NotFoundException("Payment",id));
+        accessPolicy.requireBranchPermission(Permission.PAYMENT_MANAGE,payment.getBranchId());
+        var order=orders.findForUpdateOfCompany(payment.getOrderId(),ctx.companyId()).orElseThrow();
+        if(payment.getStatus()!=PaymentStatus.RECEIVED || !"COMPLETED".equals(order.getStage())
+            || payments.receivedFor(order.getId()).compareTo(order.getTotal())!=0)
+            throw new BusinessRuleException("Only fully paid, completed orders can be refunded.");
+        rewards.refund(order,payment,ctx.userId(),request);
+    }
+
+    @Transactional(readOnly=true)
+    public java.util.List<com.webmall.rewards.Rewards.Returned> refunds(long id) {
+        return rewards.refunds(get(id).orderId());
+    }
+
     /** Voiding twice is harmless. A voided payment stays for history and counts for nothing. */
     @Transactional
     public PaymentView voidPayment(Long id) {
@@ -179,6 +196,8 @@ public class PaymentService {
         accessPolicy.requireBranchPermission(Permission.PAYMENT_MANAGE, payment.getBranchId());
         if (payment.getStatus() == PaymentStatus.RECEIVED) {
             var order=orders.findForUpdateOfCompany(payment.getOrderId(),ctx.companyId()).orElseThrow();
+            if(!rewards.refunds(order.getId()).isEmpty())
+                throw new BusinessRuleException("An order with recorded refunds cannot be voided.");
             payment.setStatus(PaymentStatus.VOIDED);
             payment.setVoidedAt(Instant.now());
             rewards.reverse(order.getId());

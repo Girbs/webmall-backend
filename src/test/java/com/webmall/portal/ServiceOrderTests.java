@@ -61,6 +61,10 @@ class ServiceOrderTests extends OrderTestSupport {
         var id=json.readTree(mvc.perform(as(post(BASE+"/me/products"),OWNER,"""
             {"name":"Training","sku":"TRAIN-FIXED","online":true,"productType":"SERVICE","pricingModel":"FIXED","salePrice":40}
             """)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
+        mvc.perform(as(post(BASE+"/me/promotions"),OWNER,"""
+            {"name":"Service offer","productId":%d,"currency":"%s","offering":"SERVICE",
+             "startsAt":"2020-01-01T00:00:00Z","percentOff":10}
+            """.formatted(id,fetch("/me",OWNER).get("currency").asText()))).andExpect(status().isOk());
         String path="/webmall/api/v1/customers/me/services/"+id+"/purchase";
         String body=json.writeValueAsString(java.util.Map.of("requestKey",java.util.UUID.randomUUID(),"price",40,
             "currency",fetch("/me",OWNER).get("currency").asText()));
@@ -68,6 +72,7 @@ class ServiceOrderTests extends OrderTestSupport {
         mvc.perform(as(post(path),customer,body.replace(":40",":30"))).andExpect(status().is4xxClientError());
         var order=mvc.perform(as(post(path),customer,body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(mvc.perform(as(post(path),customer,body)).andReturn().getResponse().getContentAsString()).isEqualTo(order);
+        assertThat(jdbc.queryForObject("select subtotal from sales_order where id=?",Integer.class,Long.valueOf(order))).isEqualTo(36);
         assertThat(jdbc.queryForObject("select count(*) from order_line where order_id=? and stock_id is null",Integer.class,Long.valueOf(order))).isOne();
     }
 

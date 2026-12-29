@@ -105,10 +105,10 @@ public class CustomerOrderService {
      */
     @Transactional
     public Placed place(PlaceOrderRequest request) {
-        return place(request,null,null,java.math.BigDecimal.ZERO);
+        return place(request,null,null,java.math.BigDecimal.ZERO,false);
     }
 
-    private Placed place(PlaceOrderRequest request,String group,Long pickup,java.math.BigDecimal discount) {
+    private Placed place(PlaceOrderRequest request,String group,Long pickup,java.math.BigDecimal discount,boolean hasCoupon) {
         CustomerContext ctx = accessPolicy.require(Permission.ORDER_PLACE);
         customerLookup.lockForOrdering(ctx.customerId());
         String clientReference = request.clientReference() == null || request.clientReference().isBlank()
@@ -134,7 +134,7 @@ public class CustomerOrderService {
 
         SalesOrder order = prepare(request,ctx,clientReference,false,pickup);
         if(discount.compareTo(order.getTotal())>0) throw new BusinessRuleException("Check updated prices.");
-        if(discount.signum()>0 && order.getRewardAllocations().stream().anyMatch(a->!a.reward().combinable()))
+        if(hasCoupon && order.getRewardAllocations().stream().anyMatch(a->!a.reward().combinable()))
             throw new BusinessRuleException("This promotion cannot be combined with coupons.");
         order.setTotal(order.getTotal().subtract(discount));
         return persist(order,group);
@@ -205,11 +205,11 @@ public class CustomerOrderService {
     }
 
     private CustomerOrderView confirm(Confirmation confirmation,String group) {
-        return discounted(confirmation,group,java.math.BigDecimal.ZERO);
+        return discounted(confirmation,group,java.math.BigDecimal.ZERO,false);
     }
 
-    CustomerOrderView discounted(Confirmation confirmation,String group,java.math.BigDecimal discount) {
-        var result = place(request(confirmation.basket(), confirmation.clientReference()),group,confirmation.basket().pickupBranch(),discount).order();
+    CustomerOrderView discounted(Confirmation confirmation,String group,java.math.BigDecimal discount,boolean hasCoupon) {
+        var result = place(request(confirmation.basket(), confirmation.clientReference()),group,confirmation.basket().pickupBranch(),discount,hasCoupon).order();
         if (!result.currency().equals(confirmation.currency()) || result.total().add(discount).compareTo(confirmation.total()) != 0) {
             throw new BusinessRuleException("Prices have changed. Review the updated order before placing it.");
         }

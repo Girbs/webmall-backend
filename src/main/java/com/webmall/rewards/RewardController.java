@@ -21,7 +21,17 @@ public class RewardController {
     }
 
     @GetMapping("/merchants/me/promotions")
-    public RewardService.Report report() { return campaigns.report(merchant().companyId()); }
+    public RewardService.Report report() {
+        var context=merchant();
+        var report=campaigns.report(context.companyId());
+        boolean orders=context.ownerPermissions().contains(Permission.ORDER_VIEW);
+        boolean finance=orders && context.ownerPermissions().contains(Permission.PAYMENT_VIEW);
+        return new RewardService.Report(report.rewards(),orders?report.transactions():java.util.List.of(),
+                finance?report.settlements():java.util.List.of());
+    }
+
+    @GetMapping("/merchants/me/promotions/offerings")
+    public java.util.List<RewardService.Offering> offerings() { return campaigns.offerings(merchant().companyId()); }
 
     @GetMapping("/merchants/me/promotions/targets")
     public java.util.List<RewardService.Target> targets() { policy.requireCompanyPermission(Permission.INVENTORY_VIEW);
@@ -30,7 +40,7 @@ public class RewardController {
     @PostMapping("/merchants/me/promotions")
     public void create(@Valid @RequestBody RewardService.Create data) {
         var ctx=merchant();
-        if(data.productId()!=null) policy.requireCompanyPermission(Permission.INVENTORY_VIEW);
+        if(data.productId()!=null && data.offering().equals("PHYSICAL")) policy.requireCompanyPermission(Permission.INVENTORY_VIEW);
         campaigns.create(ctx.companyId(),ctx.userId(),data);
     }
 

@@ -27,6 +27,7 @@ import static com.webmall.shared.security.Permission.*;
 @Transactional
 public class ServiceOrders {
     private final JdbcClient db;
+    private final com.webmall.rewards.RewardService campaigns;
     private final com.webmall.catalog.service.ProductLookup products;
     private final AccessPolicy staff;
     private final CustomerAccessPolicy customers;
@@ -158,14 +159,14 @@ public class ServiceOrders {
             .params(id,purchase.price(),purchase.currency()).query(Long.class).optional()
             .orElseThrow(()->new BusinessRuleException("Service or price changed. Refresh before ordering."));
         String name=db.sql("select name from product where id=?").param(id).query(String.class).single();
-        return nonStockOrder(company,customer,name,purchase.price(),id,reference);
+        return nonStockOrder(company,customer,name,purchase.price(),id,reference,null);
     }
 
-    long ticketOrder(long companyId, long customerId, String description, BigDecimal price) {
-        return nonStockOrder(companyId,customerId,description,price,products.directService(companyId),null);
+    long ticketOrder(long eventId,long companyId, long customerId, String description, BigDecimal price) {
+        return nonStockOrder(companyId,customerId,description,price,products.directService(companyId),null,eventId);
     }
 
-    private long nonStockOrder(long companyId,long customerId,String description,BigDecimal price,long product,String reference) {
+    private long nonStockOrder(long companyId,long customerId,String description,BigDecimal price,long product,String reference,Long event) {
         var company = companies.getView(companyId);
         var order = newOrder(companyId,customerId);
         order.setClientReference(reference);
@@ -189,7 +190,9 @@ public class ServiceOrders {
         line.setUnitCost(BigDecimal.ZERO);
         line.setLineTotal(price);
         order.addLine(line);
+        campaigns.apply(order,company,event==null?"SERVICE":"EVENT",event);
         orders.saveAndFlush(order);
+        campaigns.record(order);
         activity.record(order,"ACCEPTED",description,true,true);
         return order.getId();
     }

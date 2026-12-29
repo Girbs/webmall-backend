@@ -71,6 +71,16 @@ public class FulfilmentController {
         return ResponseEntity.status(recorded.created() ? HttpStatus.CREATED : HttpStatus.OK).body(recorded.payment());
     }
 
+    @PostMapping("/payments/{id}/refunds")
+    public void refund(@PathVariable Long id,@Valid @RequestBody com.webmall.rewards.Rewards.Refund request) {
+        payments.refund(id,request);
+    }
+
+    @GetMapping("/payments/{id}/refunds")
+    public java.util.List<com.webmall.rewards.Rewards.Returned> refunds(@PathVariable Long id) {
+        return payments.refunds(id);
+    }
+
     @PostMapping("/payments/{id}/void")
     public PaymentView voidPayment(@PathVariable Long id) {
         return payments.voidPayment(id);

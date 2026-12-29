@@ -145,4 +145,53 @@ class PaymentApiTests extends OrderTestSupport {
                 + "and status = 'RECEIVED'", BigDecimal.class, id);
         assertThat(received).isLessThanOrEqualTo(total);
     }
+
+    @Test
+    void partialRefundIsLimitedByReceiptAndLine() throws Exception {
+        long order=orderOf100(shopper());
+        long receipt=pay(OWNER,order,payBody("CASH",total(order).toPlainString(),null),201).get("id").asLong();
+        long line=jdbc.queryForObject("select id from order_line where order_id=?",Long.class,order);
+        jdbc.update("update sales_order set stage='COMPLETED' where id=?",order);
+        String path="/me/payments/"+receipt+"/refunds";
+        String payload="""
+                {"key":"partial","lineId":%d,"amount":10,"reason":"Receipt 123"}
+                """.formatted(line);
+        for(int i=0;i<2;i++) mvc.perform(as(post(BASE+path),OWNER,payload)).andExpect(status().isOk());
+        assertThat(fetch(path,OWNER).size()).isOne();
+        mvc.perform(as(post(BASE+path),OWNER,payload.replace("partial","other").replace(":10,",":999,")))
+            .andExpect(status().isConflict());
+        mvc.perform(as(post(BASE+"/me/payments/"+receipt+"/void"),OWNER,"{}")).andExpect(status().isConflict());
+    }
+
+    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager em;
+    @org.springframework.beans.factory.annotation.Autowired com.webmall.rewards.Rewards wallet;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void paidPurchaseEarnsAndReturnsReverseOriginalPoints() throws Exception {
+        String email=shopper();
+        long buyer=jdbc.queryForObject("select id from app_user where email=?",Long.class,email);
+        jdbc.update("update customer set verified_at=current_timestamp where user_id=?",buyer);
+        wallet.publish(new com.webmall.rewards.Rewards.Rule("test-paid-points","ORDER_COMPLETED","CAD",
+            java.time.Instant.now().minusSeconds(180),null,5,BigDecimal.ZERO,BigDecimal.ZERO,null,
+            false,false,1,"Purchase",null,"operator","ONLINE"));
+        long order=orderOf100(email);
+        em.flush();
+        em.clear();
+        jdbc.update("update sales_order set stage='COMPLETED' where id=?",order);
+        var before=wallet.wallet(buyer);
+        assertThat(before.pending()).isPositive();
+        var amount=total(order).toPlainString();
+        var body=payBody("CARD",amount,"purchase-points");
+        long receipt=pay(OWNER,order,body,201).get("id").asLong();
+        var paid=wallet.wallet(buyer);
+        assertThat(paid.pending()).isZero();
+        assertThat(paid.balance()).isEqualTo(before.balance()+before.pending());
+        long line=jdbc.queryForObject("select id from order_line where order_id=?",Long.class,order);
+        String payload="""
+            {"key":"full-return","lineId":%d,"amount":%s,"reason":"Full return"}
+            """.formatted(line,amount);
+        mvc.perform(as(post(BASE+"/me/payments/"+receipt+"/refunds"),OWNER,payload)).andExpect(status().isOk());
+        assertThat(wallet.wallet(buyer).balance()).isEqualTo(before.balance());
+    }
 }

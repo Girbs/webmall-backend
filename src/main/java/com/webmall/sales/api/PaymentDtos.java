@@ -33,6 +33,6 @@ public final class PaymentDtos {
     }
 
     public record CustomerPaymentView(String reference, PaymentMethod method, PaymentStatus status, BigDecimal amount,
-                                      String currency, Instant receivedAt, Instant voidedAt) {
+                                      String currency, Instant receivedAt, Instant voidedAt, BigDecimal refunded) {
     }
 }
