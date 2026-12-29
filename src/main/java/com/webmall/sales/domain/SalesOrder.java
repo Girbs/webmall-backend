@@ -22,6 +22,10 @@ import java.util.List;
 @Setter
 @NoArgsConstructor
 public class SalesOrder extends AuditableEntity {
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final List<com.webmall.rewards.RewardService.Allocation> rewardAllocations = new ArrayList<>();
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

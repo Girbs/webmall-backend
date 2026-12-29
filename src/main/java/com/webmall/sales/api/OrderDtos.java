@@ -35,7 +35,11 @@ public final class OrderDtos {
     }
 
     public record Quote(String currency, BigDecimal subtotal, BigDecimal tax, BigDecimal total, boolean pricesIncludeTax,
-                        java.util.Map<String,BigDecimal> discounts) {
+                        java.util.Map<String,BigDecimal> discounts, boolean allowsCoupons) {
+        public Quote(String currency,BigDecimal subtotal,BigDecimal tax,BigDecimal total,boolean pricesIncludeTax,
+                     java.util.Map<String,BigDecimal> discounts) {
+            this(currency,subtotal,tax,total,pricesIncludeTax,discounts,true);
+        }
         public Quote(String currency,BigDecimal subtotal,BigDecimal tax,BigDecimal total,boolean pricesIncludeTax) {
             this(currency,subtotal,tax,total,pricesIncludeTax,java.util.Map.of());
         }

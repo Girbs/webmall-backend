@@ -74,14 +74,17 @@ public class PromotionCheckout {
     private Result apply(Request request,TreeMap<Long,Confirmation> sorted,long user,Guest guest) {
         var first=request.orders.get(0);
         var gross=BigDecimal.ZERO;
+        boolean automatic=false;
         for(var c:sorted.values()) {
             var quote=guest==null ? orders.quote(c.basket()) :
                     orders.guestQuote(new com.webmall.sales.web.GuestCheckoutController.Preview(guest.contact,c.basket()));
             if(!quote.currency().equals(c.currency()) || quote.total().compareTo(c.total())!=0)
                 throw new BusinessRuleException("Prices changed. Review your bag.");
+            if(!quote.allowsCoupons()) throw new BusinessRuleException("This promotion cannot be combined with coupons.");
+            automatic |= !quote.discounts().isEmpty();
             gross=gross.add(quote.total());
         }
-        var discounts=rewards.price(user,request.codes,first.currency(),gross,"ONLINE");
+        var discounts=rewards.price(user,request.codes,first.currency(),gross,"ONLINE",automatic);
         if(request.approved==null) return new Result(discounts,List.of());
         if(!discounts.keySet().equals(request.approved.keySet()) ||
                 discounts.entrySet().stream().anyMatch(e->e.getValue().compareTo(request.approved.get(e.getKey()))!=0))

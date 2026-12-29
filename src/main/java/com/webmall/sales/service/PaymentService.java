@@ -166,6 +166,7 @@ public class PaymentService {
             activity.transition(order,"CONFIRMED",null);
         }
         rewards.qualify(order.getCustomerId());
+        rewards.completed(order,payments.receivedFor(orderId));
         return new Recorded(toView(payment), true);
     }
 

@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
  */
 @Service
 public class CustomerOrderService {
+    private final com.webmall.rewards.RewardService rewards;
     private final Acquisition acquisition;
     private final OrderActivity activity;
 
@@ -60,10 +61,11 @@ public class CustomerOrderService {
     private final OrderAssembly assembly;
     private final CustomerAccessPolicy accessPolicy;
 
-    public CustomerOrderService(Acquisition acquisition, SalesOrderRepository orders, OrderCanceller canceller, ProductLookup products,
+    public CustomerOrderService(com.webmall.rewards.RewardService rewards, Acquisition acquisition, SalesOrderRepository orders, OrderCanceller canceller, ProductLookup products,
                                 CompanyLookup companies, CustomerLookup customerLookup, BranchLookup branchLookup,
                                 OrderAssembly assembly,
                                 CustomerAccessPolicy accessPolicy, SellerOrderMail notifications, OrderActivity activity) {
+        this.rewards=rewards;
         this.acquisition=acquisition;
         this.activity=activity;
         this.notifications = notifications;
@@ -132,6 +134,8 @@ public class CustomerOrderService {
 
         SalesOrder order = prepare(request,ctx,clientReference,false,pickup);
         if(discount.compareTo(order.getTotal())>0) throw new BusinessRuleException("Check updated prices.");
+        if(discount.signum()>0 && order.getRewardAllocations().stream().anyMatch(a->!a.reward().combinable()))
+            throw new BusinessRuleException("This promotion cannot be combined with coupons.");
         order.setTotal(order.getTotal().subtract(discount));
         return persist(order,group);
     }
@@ -143,6 +147,7 @@ public class CustomerOrderService {
             activity.deadline(order,activity.response);
         }
         orders.saveAndFlush(order);
+        rewards.record(order);
         activity.record(order,"PLACED",null,true,false);
         notifications.enqueue(order.getId());
         return new Placed(view(order), true);
@@ -166,6 +171,7 @@ public class CustomerOrderService {
         var order=assembly.prepare(company, pickup==null ? branchLookup.activeBranchIdsDefaultFirst(company.id()) : List.of(pickup),
                 request.lines(), customerId,
                 address, request.notes(), clientReference);
+        rewards.apply(order,company);
         if(location!=null) order.setPickupLocation(location.location());
         return order;
     }
@@ -178,7 +184,18 @@ public class CustomerOrderService {
     public Quote quote(Basket basket) {
         var ctx = accessPolicy.require(Permission.ORDER_PLACE);
         var order = prepare(request(basket, null), ctx, null, true,basket.pickupBranch());
-        return new Quote(order.getCurrency(), order.getSubtotal(), order.getTaxTotal(), order.getTotal(), order.isPricesIncludeTax());
+        return pricing(order);
+    }
+
+    private Quote pricing(SalesOrder order) {
+        var breakdown=new java.util.LinkedHashMap<String,java.math.BigDecimal>();
+        for(var a:order.getRewardAllocations()) {
+            var r=a.reward();
+            breakdown.merge(r.ownerType()+" · "+r.name(),a.amount(),java.math.BigDecimal::add);
+        }
+        return new Quote(order.getCurrency(),order.getSubtotal(),order.getTaxTotal(),order.getTotal(),
+                order.isPricesIncludeTax(),breakdown,
+                order.getRewardAllocations().stream().allMatch(a->a.reward().combinable()));
     }
 
     @Transactional
@@ -236,7 +253,7 @@ public class CustomerOrderService {
     @Transactional
     public Quote guestQuote(Preview data) {
         var o=prepare(request(data.basket(),null),null,null,data.basket().pickupBranch(),snapshot(data.contact()));
-        return new Quote(o.getCurrency(),o.getSubtotal(),o.getTaxTotal(),o.getTotal(),o.isPricesIncludeTax());
+        return pricing(o);
     }
 
     @Transactional
@@ -266,6 +283,8 @@ public class CustomerOrderService {
         var o=prepare(request(basket,entry.clientReference()),buyer,entry.clientReference(),basket.pickupBranch(),snapshot(contact));
         if(!o.getCurrency().equals(entry.currency()) || o.getTotal().compareTo(entry.total())!=0)
             throw new BusinessRuleException("Prices changed. Review your bag.");
+        if(discount.signum()>0 && o.getRewardAllocations().stream().anyMatch(a->!a.reward().combinable()))
+            throw new BusinessRuleException("This promotion cannot be combined with coupons.");
         o.setTotal(o.getTotal().subtract(discount));
         return persist(o,group).order();
     }

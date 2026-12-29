@@ -34,12 +34,94 @@ public class Rewards {
         if (!ok) throw new BusinessRuleException("Check promotion eligibility, dates, limits and currency.");
     }
 
+    public record Adjustment(@NotNull UUID key,@NotBlank @Email @Size(max=254) String email,
+                             @Min(-10000000) @Max(10000000) long points,@NotBlank @Size(max=500) String reason) {}
+    public record CustomerBalance(long customerId,long balance,long earned,long redeemed) {}
+
+    public CustomerBalance adjust(long actor,Adjustment a) {
+        check(a.points!=0);
+        record Account(long id,long userId) {}
+        var account=db.sql("""
+            select c.id,c.user_id from customer c join app_user u on c.user_id=u.id
+            where lower(u.email)=lower(?) and c.verified_at is not null and u.status='ACTIVE'
+            """).param(a.email.trim()).query(Account.class).optional()
+            .orElseThrow(()->new BusinessRuleException("Select an active verified customer."));
+        long user=account.userId;
+        long before=lock(user);
+        String reference=a.key.toString();
+        var prior=db.sql("""
+            select id from reward_entry where user_id=? and reference=? and reason='ADJUSTMENT'
+            """).params(user,reference).query(Long.class).optional();
+        if(prior.isPresent()) {
+            check(db.sql("select count(*) from reward_entry where id=? and issued_by=? and points=? and justification=?")
+                    .params(prior.get(),actor,a.points,a.reason.trim()).query(Long.class).single()==1);
+        } else {
+            if(before+a.points<0) throw new BusinessRuleException("Insufficient available points.");
+            move(user,a.points,"ADJUSTMENT",reference,"platform-adjustment",null);
+            db.sql("update reward_entry set issued_by=?,justification=? where user_id=? and reference=? and reason='ADJUSTMENT'")
+                .params(actor,a.reason.trim(),user,reference).update();
+        }
+        return db.sql("""
+            select c.id customer_id,u.reward_points_balance balance,
+            coalesce(sum(case when e.points>0 then e.points else 0 end),0) earned,
+            coalesce(sum(case when e.reason='COUPON_CONVERSION' then -e.points else 0 end),0) redeemed
+            from customer c join app_user u on u.id=c.user_id left join reward_entry e on e.user_id=c.user_id
+            where c.id=? group by c.id,u.reward_points_balance
+            """).param(account.id).query(CustomerBalance.class).single();
+    }
+
+    public record Setting(@NotNull UUID key,@NotBlank @Size(max=120) String title,
+            @NotNull @Pattern(regexp="PROMOTION|POINTS_CONVERSION|ORDER_COMPLETED|REFERRAL_REWARD|WELCOME") String kind,
+            @NotNull @Pattern(regexp="[A-Z]{3}") String currency,
+            @PositiveOrZero @Max(1000000) long points,
+            @NotNull @Digits(integer=10,fraction=4) @PositiveOrZero BigDecimal amount,
+            @NotNull @Digits(integer=10,fraction=4) @PositiveOrZero BigDecimal minimum,
+            @Pattern(regexp="[A-Z0-9_-]{3,48}") String code, boolean percentOff,boolean compatible,
+            @Positive int maxUses,@NotNull Instant start,Instant end) {}
+
+    public void configure(long actor,Setting s) {
+        boolean promo=s.kind.equals("PROMOTION");
+        boolean earn=s.kind.equals("ORDER_COMPLETED");
+        check(promo==(s.code!=null) && (promo || s.maxUses==1));
+        check(!s.percentOff || promo);
+        check(promo || s.kind.equals("WELCOME") ? s.points==0 : s.points>0);
+        check(!earn || s.amount.signum()==0);
+        publish(new Rule(s.key.toString(),s.kind,s.currency,s.start,s.end,s.points,s.amount,s.minimum,null,
+            s.percentOff,s.compatible,s.maxUses,s.title,s.code,Long.toString(actor),"ONLINE"));
+    }
+
+    public List<Rule> settings() {
+        return db.sql("select * from reward_rule where kind<>'ADJUSTMENT' order by recorded_at desc limit 200").query(Rule.class).list();
+    }
+
+    // Caller holds the order lock. Earn only on completed, fully paid, net merchandise.
+    public void completed(com.webmall.sales.domain.SalesOrder order,BigDecimal received) {
+        if(order.getCustomerId()==null || !"COMPLETED".equals(order.getStage()) ||
+                order.getTotal().signum()<=0 || received.compareTo(order.getTotal())<0) return;
+        var rule=active("ORDER_COMPLETED",order.getCurrency(),Instant.now());
+        if(rule.isEmpty() || rule.get().effectiveFrom.isAfter(order.getPlacedAt())) return;
+        var account=db.sql("select user_id from customer where id=? and verified_at is not null and user_id is not null")
+                .param(order.getCustomerId()).query(Long.class).optional();
+        if(account.isEmpty()) return;
+        long user=account.get();
+        db.sql("select id from app_user where id=? for update").param(user).query(Long.class).single();
+        if(db.sql("select count(*) from reward_entry where order_id=? and reason='PURCHASE'")
+            .param(order.getId()).query(Long.class).single()>0) return;
+        var basis=order.getTotal().subtract(order.getTaxTotal());
+        if(basis.signum()<=0 || basis.compareTo(rule.get().minimum)<0) return;
+        long points=basis.multiply(BigDecimal.valueOf(rule.get().points)).setScale(0,RoundingMode.DOWN).longValueExact();
+        if(points==0) return;
+        move(user,points,"PURCHASE",order.getId().toString(),rule.get().id,order.getId());
+        db.sql("update reward_entry set earning_basis=? where order_id=? and reason='PURCHASE'")
+            .params(basis,order.getId()).update();
+    }
+
     public void publish(Rule r) {
         boolean promo=r.kind.equals("PROMOTION");
         check(promo==(r.code!=null) && (!r.percentOff || r.amount.compareTo(BigDecimal.valueOf(100))<=0));
         check(r.endsAt==null || r.endsAt.isAfter(r.effectiveFrom));
         check(!r.kind.equals("POINTS_CONVERSION") || (!r.percentOff && r.points>0));
-        check(r.kind.equals("REFERRAL_REWARD") ? r.points>0 : r.amount.signum()>0);
+        check((r.kind.equals("REFERRAL_REWARD") || r.kind.equals("ORDER_COMPLETED")) ? r.points>0 : r.amount.signum()>0);
         check(promo || (r.maxUses==1 && r.channel.equals("ONLINE")));
         var previous=db.sql("select * from reward_rule where id=?").param(r.id).query(Rule.class).optional();
         if(previous.isPresent()) {
@@ -124,6 +206,14 @@ public class Rewards {
     }
 
     public void reverse(long order) {
+        record Earned(long userId,long points,String ruleId) {}
+        db.sql("""
+            select user_id,points,rule_id from reward_entry where order_id=? and reason='PURCHASE'
+            and not exists(select 1 from reward_entry where order_id=? and reason='PURCHASE_VOID')
+            """).params(order,order).query(Earned.class).optional().ifPresent(e -> {
+                if(lock(e.userId)<e.points) throw new BusinessRuleException("Earned points have been spent. Review this payment with the platform.");
+                move(e.userId,-e.points,"PURCHASE_VOID",Long.toString(order),e.ruleId,order);
+            });
         record Award(long userId,long points,String ruleId,String reference) {}
         db.sql("""
             select user_id,points,rule_id,reference from reward_entry where order_id=? and reason='REFERRAL_REWARD'
@@ -193,18 +283,30 @@ public class Rewards {
                     from reward_coupon c join reward_rule r on r.id=c.rule_id group by r.kind
                     """).query().listOfRows(),
                 db.sql("""
-                    select currency,sum(platform_contribution) committed from webmall_order_funding
-                    where status<>'CANCELLED' and platform_contribution>0 group by currency
+                    select currency,sum(platform_funding) committed from reward_settlement
+                    where platform_funding>0 group by currency
                     """).query().listOfRows());
     }
 
     public void release(long order) {
+        db.sql("""
+            insert into reward_transaction(reward_id,customer_id,order_id,line_id,company_id,funding,kind,
+                original_id,amount,basis,percent_off,currency)
+            select reward_id,customer_id,order_id,line_id,company_id,funding,'REVERSAL',id,amount,basis,percent_off,currency
+            from reward_transaction t where t.order_id=? and kind='REDEEM'
+            and not exists(select 1 from reward_transaction x where x.original_id=t.id)
+            """).param(order).update();
         db.sql("update reward_redemption set released_at=current_timestamp where order_id=? and released_at is null")
                 .param(order).update();
     }
 
     // Lock in canonical order. Apply fixed coupons first, then percentages on the remaining amount.
     public Map<String,BigDecimal> price(long user,List<String> codes,String currency,BigDecimal gross, String channel) {
+        return price(user,codes,currency,gross,channel,false);
+    }
+
+    public Map<String,BigDecimal> price(long user,List<String> codes,String currency,BigDecimal gross,
+                                         String channel,boolean automatic) {
         var sorted=new TreeSet<>(codes);
         check(sorted.size()==codes.size());
         var rules=new LinkedHashMap<String,Rule>();
@@ -217,7 +319,7 @@ public class Rewards {
             var now=Instant.now();
             check(r.channel.equals("BOTH") || r.channel.equals(channel));
             check(r.currency.equals(currency) && !r.effectiveFrom.isAfter(now) && (r.endsAt==null || now.isBefore(r.endsAt))
-                    && gross.compareTo(r.minimum)>=0 && (sorted.size()==1 || r.compatible));
+                    && gross.compareTo(r.minimum)>=0 && ((!automatic && sorted.size()==1) || r.compatible));
             check(db.sql("""
                 select count(distinct coalesce(o.group_reference,cast(o.id as varchar))) from reward_redemption d join sales_order o on o.id=d.order_id
                 where d.code=? and d.released_at is null

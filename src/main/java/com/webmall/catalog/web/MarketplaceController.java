@@ -2,6 +2,8 @@ package com.webmall.catalog.web;
 
 import com.webmall.shared.exception.NotFoundException;
 import com.webmall.catalog.repository.MarketplaceStock;
+import com.webmall.rewards.RewardService;
+import com.webmall.rewards.RewardService.Offer;
 import jakarta.validation.constraints.*;
 import com.webmall.shared.media.MediaStorage;
 import com.webmall.company.service.StorefrontBanner;
@@ -27,7 +29,8 @@ public class MarketplaceController {
     private final ProductImages images;
     private final VariantCatalog variants;
     private final MediaStorage storage;
-    public MarketplaceController(MediaStorage storage, JdbcClient db, ProductImages images, VariantCatalog variants) { this.storage = storage; this.variants=variants; this.db = db; this.images = images; }
+    private final RewardService rewards;
+    public MarketplaceController(RewardService rewards,MediaStorage storage, JdbcClient db, ProductImages images, VariantCatalog variants) { this.rewards=rewards; this.storage = storage; this.variants=variants; this.db = db; this.images = images; }
 
     public record Listing(long id, String name, String imageUrl, String description, String brand, String unit,
                           BigDecimal price, String currency, String merchant, String slug, String category,
@@ -36,16 +39,21 @@ public class MarketplaceController {
             return url == null ? this : new Listing(id,name,url,description,brand,unit,price,currency,merchant,slug,category,available,varied,parentId);
         }
     }
+    public record Priced(@JsonUnwrapped Listing listing, Offer offer) {}
     public record Configuration(long id,Map<String,String> attributes,BigDecimal price,BigDecimal available,
-                                List<String> imageUrls,List<Spec> specs) {}
-    public record Details(@JsonUnwrapped Listing listing,List<String> imageUrls,List<Configuration> variants,List<Spec> specs) {}
+                                List<String> imageUrls,List<Spec> specs,Offer offer) {}
+    public record Details(@JsonUnwrapped Listing listing,Offer offer,List<String> imageUrls,List<Configuration> variants,List<Spec> specs) {}
     private record Position(long id,BigDecimal price,BigDecimal available) {}
 
     private List<Listing> withImages(List<Listing> rows) {
         var urls = images.primaryUrls(rows.stream().map(Listing::id).toList());
         return rows.stream().map(row -> row.primary(urls.get(row.id()))).toList();
     }
-    public record Page(List<Listing> items, boolean more) {}
+    private List<Priced> priced(List<Listing> rows) {
+        var offers=rewards.offers(rows.stream().map(Listing::parentId).distinct().toList());
+        return rows.stream().map(row->new Priced(row,offers.get(row.id()))).toList();
+    }
+    public record Page(List<Priced> items, boolean more) {}
     public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city, String country, String brand,
                         BigDecimal minPrice, BigDecimal maxPrice) {}
 
@@ -239,7 +247,7 @@ public class MarketplaceController {
     }
 
     @GetMapping("/items")
-    public List<Listing> items(@RequestParam @Size(min=1,max=100) List<Long> ids) {
+    public List<Priced> items(@RequestParam @Size(min=1,max=100) List<Long> ids) {
         var rows = new ArrayList<>(withImages(db.sql(PRODUCTS + " and p.id in (:ids)").param("ids", ids).query(Listing.class).list()));
         if (ids.stream().anyMatch(id -> id>=1000000000000L)) {
             String sql = """
@@ -257,13 +265,14 @@ public class MarketplaceController {
             var covers=images.variantCovers(options.stream().map(Listing::id).toList());
             options.forEach(item -> rows.add(item.primary(covers.get(item.id()))));
         }
-        return rows;
+        return priced(rows);
     }
 
     @GetMapping("/products/{id}")
     public Details product(@PathVariable long id) {
         var item = db.sql(PRODUCTS + " and p.id=?").param(id).query(Listing.class).optional()
                 .orElseThrow(() -> new NotFoundException("Product", id));
+        var offers=rewards.offers(List.of(id));
         var gallery = images.gallery(id);
         var urls = gallery.stream().filter(photo -> photo.variantId()==null && photo.valueId()==null)
                 .map(ProductImages.Photo::url).toList();
@@ -283,10 +292,10 @@ public class MarketplaceController {
                         .sorted(Comparator.comparingInt(photo -> photo.variantId()!=null ? 0 : photo.valueId()!=null ? 1 : 2))
                         .map(ProductImages.Photo::url).toList();
                 choices.add(new Configuration(option.id(),attrs.get(option.id()),option.price(),option.available(),
-                        photos,specs.getOrDefault(option.id(),List.of())));
+                        photos,specs.getOrDefault(option.id(),List.of()),offers.get(option.id())));
             }
         }
-        return new Details(urls.isEmpty() ? item : item.primary(urls.get(0)),urls,choices,specs.getOrDefault(0L,List.of()));
+        return new Details(urls.isEmpty() ? item : item.primary(urls.get(0)),offers.get(id),urls,choices,specs.getOrDefault(0L,List.of()));
     }
 
     @GetMapping("/products")
@@ -341,6 +350,6 @@ public class MarketplaceController {
         if (min != null) query.param("min", min);
         if (max != null) query.param("max", max);
         var rows = query.query(Listing.class).list();
-        return new Page(withImages(rows.subList(0, Math.min(size, rows.size()))), rows.size()>size);
+        return new Page(priced(withImages(rows.subList(0, Math.min(size, rows.size())))), rows.size()>size);
     }
 }

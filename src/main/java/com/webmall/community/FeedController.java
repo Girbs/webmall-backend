@@ -63,7 +63,7 @@ public class FeedController extends CommunityApi {
     record Post(long id,String author,String body,String kind,String audience,String circle,Long productId,
                 String place,Instant starts,Instant published,Instant expires,boolean following,boolean liked,
                 boolean saved,long likes,long comments,long positive,long negative,String choice,int images,boolean pinned,boolean canPin) {}
-    record Feed(List<Post> posts,List<MarketplaceController.Listing> products) {}
+    record Feed(List<Post> posts,List<MarketplaceController.Priced> products) {}
 
     @GetMapping
     Feed feed(@RequestAttribute Viewer viewer,@RequestParam(defaultValue="latest") String view,

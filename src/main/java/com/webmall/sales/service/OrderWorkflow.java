@@ -22,6 +22,7 @@ import static com.webmall.shared.security.Permission.*;
 @RequiredArgsConstructor
 @Transactional
 public class OrderWorkflow {
+    private final com.webmall.rewards.Rewards rewards;
     private final OrderActivity activity;
     private final SalesOrderRepository orders;
     private final PaymentRepository payments;
@@ -149,6 +150,7 @@ public class OrderWorkflow {
                 check(stage.equals("DELIVERED")||stage.equals("PICKED_UP"),stale);
                 check(order.getServiceCase()==null,"Resolve the open request first.");
                 activity.transition(order,"COMPLETED",null);
+                rewards.completed(order,payments.receivedFor(id));
             }
             default -> throw new BusinessRuleException("Unknown seller action.");
         }

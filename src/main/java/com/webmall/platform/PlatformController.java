@@ -1,6 +1,8 @@
 package com.webmall.platform;
 
 import com.webmall.shared.security.SessionPolicy;
+import com.webmall.rewards.RewardService;
+import com.webmall.rewards.Rewards;
 import com.webmall.branch.domain.BranchType;
 import com.webmall.company.domain.CompanyStatus;
 import com.webmall.identity.domain.User;
@@ -43,10 +45,52 @@ public class PlatformController {
     private final PlatformAdministration administration;
 
     private final PasswordRecovery recovery;
+    private final RewardService campaigns;
+    private final Rewards rewards;
 
-    public PlatformController(PasswordRecovery recovery, PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
+    @PostMapping(value="/rewards/adjust",consumes="application/json")
+    public Rewards.CustomerBalance adjust(HttpServletRequest request,@Valid @RequestBody Rewards.Adjustment data) {
+        return rewards.adjust(authenticatedOwner(request).getId(),data);
+    }
+
+    @PostMapping(value="/rewards/settings",consumes="application/json")
+    public void configure(HttpServletRequest request,@Valid @RequestBody Rewards.Setting data) {
+        rewards.configure(authenticatedOwner(request).getId(),data);
+    }
+
+    @GetMapping("/rewards/settings")
+    public List<Rewards.Rule> settings(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return rewards.settings();
+    }
+
+    @GetMapping("/promotions")
+    public RewardService.Report promotions(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return campaigns.report(null);
+    }
+
+    @GetMapping("/promotions/targets")
+    public List<RewardService.Target> targets(HttpServletRequest request,@RequestParam long company) {
+        authenticatedOwner(request);
+        return campaigns.targets(company);
+    }
+
+    @PostMapping(value="/promotions",consumes="application/json")
+    public void createPromotion(HttpServletRequest request,@Valid @RequestBody RewardService.Create data) {
+        campaigns.create(null,authenticatedOwner(request).getId(),data);
+    }
+
+    @PostMapping(value="/promotions/{id}/enabled",consumes="application/json")
+    public void enablePromotion(HttpServletRequest request,@PathVariable long id,@RequestBody boolean enabled) {
+        campaigns.enable(null,authenticatedOwner(request).getId(),id,enabled);
+    }
+
+    public PlatformController(Rewards rewards,RewardService campaigns, PasswordRecovery recovery, PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
                               @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") String ownerId,
                               @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
+        this.campaigns=campaigns;
+        this.rewards=rewards;
         this.administration = administration;
         this.recovery = recovery;
         this.policy = policy;
