@@ -31,7 +31,11 @@ public class Rewards {
     }
 
     private static void check(boolean ok) {
-        if (!ok) throw new BusinessRuleException("Check promotion eligibility, dates, limits and currency.");
+        check(ok,"Check promotion eligibility, dates, limits and currency.");
+    }
+
+    private static void check(boolean ok,String message) {
+        if (!ok) throw new BusinessRuleException(message);
     }
 
     public record Adjustment(@NotNull UUID key,@NotBlank @Email @Size(max=254) String email,
@@ -60,6 +64,7 @@ public class Rewards {
             move(user,a.points,"ADJUSTMENT",reference,"platform-adjustment",null);
             db.sql("update reward_entry set issued_by=?,justification=? where user_id=? and reference=? and reason='ADJUSTMENT'")
                 .params(actor,a.reason.trim(),user,reference).update();
+            audit(actor,"Points adjustment","Customer #"+account.id+" · "+a.points+" points · "+a.reason.trim());
         }
         return db.sql("""
             select c.id customer_id,u.reward_points_balance balance,
@@ -77,7 +82,7 @@ public class Rewards {
             @NotNull @Digits(integer=10,fraction=4) @PositiveOrZero BigDecimal amount,
             @NotNull @Digits(integer=10,fraction=4) @PositiveOrZero BigDecimal minimum,
             @Pattern(regexp="[A-Z0-9_-]{3,48}") String code, boolean percentOff,boolean compatible,
-            @Positive int maxUses,@NotNull Instant start,Instant end) {}
+            @Positive int maxUses,@NotNull Instant start,Instant end,@Positive @Max(1000) Integer perCustomerLimit) {}
 
     public void configure(long actor,Setting s) {
         boolean promo=s.kind.equals("PROMOTION");
@@ -86,8 +91,19 @@ public class Rewards {
         check(!s.percentOff || promo);
         check(promo || s.kind.equals("WELCOME") ? s.points==0 : s.points>0);
         check(!earn || s.amount.signum()==0);
+        check(promo || s.perCustomerLimit==null,"A per-customer limit applies to coupon codes only.");
+        boolean fresh=db.sql("select count(*) from reward_rule where id=?").param(s.key.toString()).query(Long.class).single()==0;
         publish(new Rule(s.key.toString(),s.kind,s.currency,s.start,s.end,s.points,s.amount,s.minimum,null,
             s.percentOff,s.compatible,s.maxUses,s.title,s.code,Long.toString(actor),"ONLINE"));
+        if(fresh && s.perCustomerLimit!=null)
+            db.sql("update reward_rule set per_customer_limit=? where id=?").params(s.perCustomerLimit,s.key.toString()).update();
+        if(fresh) audit(actor,"Reward rule",s.kind+" · "+s.title+" · "+s.currency);
+    }
+
+    // Platform-wide actions have no single merchant, so the audit row carries no company.
+    public void audit(long actor,String action,String details) {
+        db.sql("insert into platform_audit(actor_id,company_id,action,details) values(?,null,?,?)")
+            .params(actor,action,details.length()>500?details.substring(0,500):details).update();
     }
 
     public List<Rule> settings() {
@@ -283,8 +299,13 @@ public class Rewards {
                         @NotNull @Pattern(regexp="GIFT|REFUND") String type,
                         @NotNull @Pattern(regexp="[A-Z]{3}") String currency,
                         @NotNull @Positive @Digits(integer=15,fraction=4) BigDecimal amount,
-                        @NotBlank @Size(max=500) String reason) {}
-    public record Credit(String code,String creditType,String currency,BigDecimal faceValue,BigDecimal balance) {}
+                        @NotBlank @Size(max=500) String reason,Instant expiresAt) {
+        public Grant(UUID key,String email,String type,String currency,BigDecimal amount,String reason) {
+            this(key,email,type,currency,amount,reason,null);
+        }
+    }
+    public record Credit(String code,String creditType,String currency,BigDecimal faceValue,BigDecimal balance,
+                         String status,Instant expiresAt) {}
 
     public void grant(long actor,Grant grant) {
         long user=db.sql("""
@@ -302,11 +323,14 @@ public class Rewards {
                     .query(Long.class).single()==1);
             return;
         }
+        check(grant.expiresAt==null || grant.expiresAt.isAfter(Instant.now()),"The expiry must be in the future.");
         db.sql("""
-            insert into reward_coupon(code,rule_id,user_id,source,credit_type,credit_currency,face_value,operator_id,memo)
-            values(?,'platform-adjustment',?,?,?,?,?,?,?)
+            insert into reward_coupon(code,rule_id,user_id,source,credit_type,credit_currency,face_value,operator_id,memo,expires_at)
+            values(?,'platform-adjustment',?,?,?,?,?,?,?,?)
             """).params(grant.type+"-"+UUID.randomUUID().toString().toUpperCase(Locale.ROOT),user,source,grant.type,grant.currency,grant.amount,actor,
-                grant.reason.trim()).update();
+                grant.reason.trim(),grant.expiresAt==null?null:java.sql.Timestamp.from(grant.expiresAt)).update();
+        audit(actor,"Voucher issued",grant.type+" · "+grant.amount.stripTrailingZeros().toPlainString()+" "+grant.currency
+            +" · user #"+user+" · "+grant.reason.trim());
     }
 
     public record Rate(String id,String currency,long points,BigDecimal amount) {}
@@ -506,19 +530,32 @@ public class Rewards {
                 var credit=db.sql("select * from wallet_credit where code=? and user_id=?")
                     .params(code,user).query(Credit.class).optional()
                     .orElseThrow(()->new BusinessRuleException("Credit unavailable."));
-                check(channel.equals("ONLINE") && currency.equals(credit.currency) && credit.balance.signum()>0);
+                check(channel.equals("ONLINE"),"This voucher can only be used online.");
+                check(currency.equals(credit.currency),"This voucher uses a different currency.");
+                check(!"REVOKED".equals(credit.status),"This voucher has been revoked.");
+                check(!"EXPIRED".equals(credit.status),"This voucher has expired.");
+                check(credit.balance.signum()>0,"This voucher has no remaining balance.");
                 credits.put(code,credit.balance);
                 continue;
             }
             var r=db.sql("select * from reward_rule where id=?").param(id).query(Rule.class).single();
             var now=Instant.now();
-            check(r.channel.equals("BOTH") || r.channel.equals(channel));
-            check(r.currency.equals(currency) && !r.effectiveFrom.isAfter(now) && (r.endsAt==null || now.isBefore(r.endsAt))
-                    && gross.compareTo(r.minimum)>=0);
+            check(r.channel.equals("BOTH") || r.channel.equals(channel),"This coupon is not valid for this sales channel.");
+            check(r.currency.equals(currency),"This coupon uses a different currency.");
+            check(!r.effectiveFrom.isAfter(now),"This coupon is not active yet.");
+            check(r.endsAt==null || now.isBefore(r.endsAt),"This coupon has expired.");
+            check(gross.compareTo(r.minimum)>=0,"Spend at least "+r.minimum.stripTrailingZeros().toPlainString()+" to use this coupon.");
             check(db.sql("""
                 select count(distinct coalesce(o.group_reference,cast(o.id as varchar))) from reward_redemption d join sales_order o on o.id=d.order_id
                 where d.code=? and d.released_at is null
-                """).param(code).query(Long.class).single()<r.maxUses);
+                """).param(code).query(Long.class).single()<r.maxUses,"This coupon has reached its usage limit.");
+            long each=db.sql("select coalesce(per_customer_limit,0) from reward_rule where id=?").param(r.id).query(Long.class).single();
+            check(each==0 || user<=0 || db.sql("""
+                select count(distinct coalesce(o.group_reference,cast(o.id as varchar))) from reward_redemption d
+                join reward_coupon k on k.code=d.code join sales_order o on o.id=d.order_id
+                join customer c on c.id=o.customer_id
+                where k.rule_id=? and c.user_id=? and d.released_at is null
+                """).params(r.id,user).query(Long.class).single()<each,"You have already used this coupon the maximum number of times.");
             rules.put(code,r);
         }
         var result=new LinkedHashMap<String,BigDecimal>();

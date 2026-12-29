@@ -89,6 +89,14 @@ public class RewardService {
             starts_at,ends_at,combinable,priority,created_by,offering,event_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """).params(c.name.trim(),tenant==null?"WEBMALL":"MERCHANT",company,c.productId,c.stockId,scope,
                 c.currency,c.percentOff,java.sql.Timestamp.from(c.startsAt),c.endsAt==null?null:java.sql.Timestamp.from(c.endsAt),c.combinable,c.priority,actor,c.offering,c.eventId).update();
+        if(tenant==null) audit(actor,"Promotion created",c.name.trim()+" · "+c.percentOff.stripTrailingZeros().toPlainString()+"% · "+c.currency
+            +(company==null?" · all merchants":" · merchant #"+company));
+    }
+
+    // Platform-wide promotions have no single merchant, so the audit row carries no company.
+    private void audit(long actor,String action,String details) {
+        db.sql("insert into platform_audit(actor_id,company_id,action,details) values(?,null,?,?)")
+            .params(actor,action,details.length()>500?details.substring(0,500):details).update();
     }
 
     public Report report(Long tenant) {
@@ -113,6 +121,7 @@ public class RewardService {
             .params(enabled,actor,id).update() : db.sql("update reward set enabled=?,updated_by=?,updated_at=current_timestamp where id=? and company_id=? and owner_type='MERCHANT'")
             .params(enabled,actor,id,tenant).update();
         check(count==1,"Reward unavailable.");
+        if(tenant==null) audit(actor,enabled?"Promotion activated":"Promotion deactivated","Promotion #"+id);
     }
 
     public record Allocation(Reward reward,OrderLine line,BigDecimal basis,BigDecimal amount) {}

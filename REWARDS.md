@@ -47,3 +47,20 @@ V60 extends the existing coupon records with an account-bound credit type, face 
 ## Release gaps
 
 No card network or bank payout integration, refunds for orders paid entirely with wallet credit, or automatic stock returns. No customer election to convert a cash refund to points. Existing promotional coupons retain their original scopes. Non-combinable campaigns can be settled with wallet credit. POS, negotiated quotes and booking workflows do not receive the new automatic promotions. Merchant-funded loyalty, configurable point expiry and reservation windows, and concurrent redemption stress tests are outstanding. Validate existing production data, user journeys and fiscal reporting on staging before rollout.
+
+## Platform reward administration in V61
+
+The platform owner manages rewards from `/platform` in the merchant portal (Rewards: Overview, Promotions, Rules, Customers, Vouchers, Points ledger). Every route below sits under `/webmall/api/v1/platform/rewards`, requires the signed-in platform owner session over HTTPS, and every change also requires a same-origin request. A merchant session or mock header is refused.
+
+- GET `/overview`, `/customers?search=`, `/customers/{id}`, `/ledger`, `/vouchers`, `/rules` read points, vouchers, rules and platform liability. Lists are capped at 200 rows, customer search at 25.
+- POST `/rules/{id}/end` ends a running rule now. Earlier purchases keep the rule they were priced under.
+- POST `/vouchers/issue` issues one voucher per distinct verified customer email (up to 100). The batch key makes a retry safe. POST `/credit` issues one voucher and accepts an optional `expiresAt`.
+- POST `/vouchers/{code}/revoke` takes a reason, blocks any remaining balance and keeps the history. Repeating the same request (same owner, same reason) changes nothing. A different owner or reason is refused with "already revoked".
+- POST `/settings` accepts an optional `perCustomerLimit` for coupon codes. The limit is stored with the new rule. Existing rules stay unchanged.
+
+V61 is additive. It makes `platform_audit.company_id` optional so platform-wide actions can be recorded, adds `reward_rule.per_customer_limit`, adds voucher `expires_at` and revoke columns, and adds `status` and `expires_at` to `wallet_credit`. Rule creation, points adjustments, voucher issue and revoke, rule end, and platform promotion create, activate and deactivate are recorded in `platform_audit` with the acting owner. Repeating a request does not add a second audit row.
+
+Checkout now says why a coupon or voucher was refused: wrong channel or currency, not started, expired, below the minimum, usage limit reached, per-customer limit reached, revoked or fully spent.
+
+Still outstanding: merchant-level analytics for platform promotions, per-promotion usage limits for automatic promotions, and Salesforce synchronisation of the new fields. Salesforce is deliberately untouched.
+

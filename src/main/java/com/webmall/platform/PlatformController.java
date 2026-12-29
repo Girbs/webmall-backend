@@ -1,6 +1,7 @@
 package com.webmall.platform;
 
 import com.webmall.shared.security.SessionPolicy;
+import com.webmall.rewards.PlatformRewards;
 import com.webmall.rewards.RewardService;
 import com.webmall.rewards.Rewards;
 import com.webmall.branch.domain.BranchType;
@@ -48,19 +49,80 @@ public class PlatformController {
     private final RewardService campaigns;
     private final Rewards rewards;
 
+    private final PlatformRewards administrationOfRewards;
+
     @PostMapping(value="/rewards/credit",consumes="application/json")
     public void credit(HttpServletRequest request,@Valid @RequestBody Rewards.Grant grant) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
         rewards.grant(authenticatedOwner(request).getId(),grant);
     }
 
     @PostMapping(value="/rewards/adjust",consumes="application/json")
     public Rewards.CustomerBalance adjust(HttpServletRequest request,@Valid @RequestBody Rewards.Adjustment data) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
         return rewards.adjust(authenticatedOwner(request).getId(),data);
     }
 
     @PostMapping(value="/rewards/settings",consumes="application/json")
     public void configure(HttpServletRequest request,@Valid @RequestBody Rewards.Setting data) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
         rewards.configure(authenticatedOwner(request).getId(),data);
+    }
+
+    @GetMapping("/rewards/overview")
+    public PlatformRewards.Overview rewardOverview(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return administrationOfRewards.overview();
+    }
+
+    @GetMapping("/rewards/customers")
+    public List<PlatformRewards.CustomerRow> rewardCustomers(HttpServletRequest request,
+            @RequestParam(defaultValue="") @Size(max=100) String search) {
+        authenticatedOwner(request);
+        return administrationOfRewards.customers(search);
+    }
+
+    @GetMapping("/rewards/customers/{id}")
+    public PlatformRewards.Detail rewardCustomer(HttpServletRequest request,@PathVariable long id) {
+        authenticatedOwner(request);
+        return administrationOfRewards.customer(id);
+    }
+
+    @GetMapping("/rewards/ledger")
+    public List<PlatformRewards.Entry> rewardLedger(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return administrationOfRewards.ledger();
+    }
+
+    @GetMapping("/rewards/vouchers")
+    public List<PlatformRewards.Voucher> rewardVouchers(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return administrationOfRewards.vouchers();
+    }
+
+    @GetMapping("/rewards/rules")
+    public List<PlatformRewards.RuleRow> rewardRules(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return administrationOfRewards.rules();
+    }
+
+    @PostMapping(value="/rewards/rules/{id}/end",consumes="application/json")
+    public void endRewardRule(HttpServletRequest request,@PathVariable @Size(max=80) String id) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        administrationOfRewards.endRule(authenticatedOwner(request).getId(),id);
+    }
+
+    @PostMapping(value="/rewards/vouchers/issue",consumes="application/json")
+    public int issueVouchers(HttpServletRequest request,@Valid @RequestBody PlatformRewards.Bulk batch) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        return administrationOfRewards.issue(authenticatedOwner(request).getId(),batch);
+    }
+
+    @PostMapping(value="/rewards/vouchers/{code}/revoke",consumes="application/json")
+    public void revokeVoucher(HttpServletRequest request,@PathVariable @Size(max=48) String code,
+            @Valid @RequestBody PlatformRewards.Revoke body) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        administrationOfRewards.revoke(authenticatedOwner(request).getId(),code,body);
     }
 
     @GetMapping("/rewards/settings")
@@ -89,17 +151,20 @@ public class PlatformController {
 
     @PostMapping(value="/promotions",consumes="application/json")
     public void createPromotion(HttpServletRequest request,@Valid @RequestBody RewardService.Create data) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
         campaigns.create(null,authenticatedOwner(request).getId(),data);
     }
 
     @PostMapping(value="/promotions/{id}/enabled",consumes="application/json")
     public void enablePromotion(HttpServletRequest request,@PathVariable long id,@RequestBody boolean enabled) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
         campaigns.enable(null,authenticatedOwner(request).getId(),id,enabled);
     }
 
-    public PlatformController(Rewards rewards,RewardService campaigns, PasswordRecovery recovery, PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
+    public PlatformController(PlatformRewards administrationOfRewards,Rewards rewards,RewardService campaigns, PasswordRecovery recovery, PlatformAdministration administration, SessionPolicy policy, UserRepository users, EntityManager em, PasswordEncoder encoder,
                               @Value("${WEBMALL_PLATFORM_OWNER_ID:0}") String ownerId,
                               @Value("${WEBMALL_PLATFORM_OWNER_EMAIL:}") String ownerEmail) {
+        this.administrationOfRewards=administrationOfRewards;
         this.campaigns=campaigns;
         this.rewards=rewards;
         this.administration = administration;
