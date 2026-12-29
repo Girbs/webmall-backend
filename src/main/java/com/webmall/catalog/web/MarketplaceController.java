@@ -46,7 +46,8 @@ public class MarketplaceController {
         return rows.stream().map(row -> row.primary(urls.get(row.id()))).toList();
     }
     public record Page(List<Listing> items, boolean more) {}
-    public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city, String country, String brand) {}
+    public record Facet(String merchant, String slug, String category, String currency, String parentCategory, String city, String country, String brand,
+                        BigDecimal minPrice, BigDecimal maxPrice) {}
 
     private static final String CATALOG_FROM = """
             from product p
@@ -221,13 +222,20 @@ public class MarketplaceController {
 
     @GetMapping("/filters")
     public List<Facet> filters() {
-        return db.sql("select distinct c.display_name as merchant," + SELLER_KEY
-                + " as slug,k.name as category,c.currency,parent.name as parent_category,store.city,c.country,p.brand "
+        return db.sql("""
+                select merchant,slug,category,currency,parent_category,city,country,brand,
+                       min(price) as min_price,max(price) as max_price
+                from (select c.display_name as merchant,
+                """ + SELLER_KEY
+                + " as slug,k.name as category,c.currency,parent.name as parent_category,store.city,c.country,p.brand,stock.price "
                 + CATALOG_FROM + """
                     left join (select distinct company_id, trim(city) as city from branch
                                where status='ACTIVE' and branch_type='RETAIL_STORE' and trim(city)<>'') store
                     on store.company_id=c.id
-                    """ + ELIGIBLE + " order by merchant,category").query(Facet.class).list();
+                    """ + ELIGIBLE + """
+                ) listings group by merchant,slug,category,currency,parent_category,city,country,brand
+                order by merchant,category
+                """).query(Facet.class).list();
     }
 
     @GetMapping("/items")

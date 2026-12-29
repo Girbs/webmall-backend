@@ -21,10 +21,15 @@ class ShopFilterTests extends OrderTestSupport {
         stockIn(OWNER, branch, id, "3", "2");
         jdbc.update("update company set country='CA', sells_online=true where id=?", companyId(OWNER));
         jdbc.update("update branch set city='Toronto', branch_type='RETAIL_STORE' where id=?", branch);
+        var second = mvc.perform(as(post(BASE + "/me/products"), OWNER,
+                body.replace("TEST-BRAND","TEST-SECOND").replace("Kettle","Mug").replace("30","12.75")))
+                .andExpect(status().isCreated()).andReturn();
+        long secondId = json.readTree(second.getResponse().getContentAsString()).get("id").asLong();
+        stockIn(OWNER, branch, secondId, "1", "2");
         mvc.perform(get(market + "/filters")).andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.brand=='River' && @.city=='Toronto' && @.country=='CA')]").isNotEmpty());
+                .andExpect(jsonPath("$[?(@.brand=='River' && @.city=='Toronto' && @.country=='CA' && @.minPrice==12.75 && @.maxPrice==30)]").isNotEmpty());
         mvc.perform(get(market + "/products?brand=River")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").value(1));
+                .andExpect(jsonPath("$.items.length()").value(2));
         mvc.perform(get(market + "/products?brand=River&country=US")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
         String url = market + "/products?brand=river&country=CA&min=25&max=50&city=";
