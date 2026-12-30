@@ -1,4 +1,5 @@
-package com.webmall.portal;
+\
+\\\\\\\\\\\ackage com.webmall.portal;
 
 import com.webmall.identity.service.RecoveryMail;
 import org.junit.jupiter.api.Test;
