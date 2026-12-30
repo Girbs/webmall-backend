@@ -113,7 +113,8 @@ public class PasswordRecovery {
                 try {
                     task.run();
                 } catch (RuntimeException failure) {
-                    LOG.error("Account email request failed. Check database and email delivery configuration.");
+                    LOG.error("Account email request failed. Check database and email delivery configuration. failure={}",
+                            failure.getClass().getSimpleName());
                 }
             });
         } catch (RejectedExecutionException busy) {

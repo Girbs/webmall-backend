@@ -112,16 +112,32 @@ public class CustomerAccess {
         checkMail(email);
         recovery.enqueue(() -> {
             String token = recovery.token();
+            String[] skipped = new String[1];
             String recipient = tx.execute(status -> {
                 var c = customers.findByUserEmailIgnoreCase(email).orElse(null);
-                if (c == null || recovery.reserved(email)) return null;
-                if (!verification) return CustomerSessions.enabled(c)
-                        ? recovery.storeReset(c.getUser(), AccessLinkService.hash(token)) : null;
-                if (c.getVerifiedAt() != null || c.getVerificationHash() == null || !c.isActive()) return null;
+                if (c == null || recovery.reserved(email)) {
+                    skipped[0] = "no customer account for this address";
+                    return null;
+                }
+                if (!verification) {
+                    if (!CustomerSessions.enabled(c)) {
+                        skipped[0] = "the account cannot sign in";
+                        return null;
+                    }
+                    String sent = recovery.storeReset(c.getUser(), AccessLinkService.hash(token));
+                    if (sent == null) skipped[0] = "a reset link was already sent in the last minute";
+                    return sent;
+                }
+                if (c.getVerifiedAt() != null) skipped[0] = "the account is already verified";
+                else if (c.getVerificationHash() == null) skipped[0] = "the account has no pending verification";
+                else if (!c.isActive()) skipped[0] = "the account is not active";
+                if (skipped[0] != null) return null;
                 issue(c, token);
                 return c.getUser().getEmail();
             });
-            if (recipient != null) mail.customerLink(recipient, token, verification);
+            // The caller always gets the same answer, so support learns the reason here (never the address).
+            if (recipient == null) log.info("{} email not sent: {}", verification ? "Verification" : "Password reset", skipped[0]);
+            else mail.customerLink(recipient, token, verification);
         });
     }
 

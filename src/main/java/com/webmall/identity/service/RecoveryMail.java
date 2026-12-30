@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sesv2.SesV2Client;
 import software.amazon.awssdk.services.sesv2.model.SendEmailRequest;
@@ -21,6 +23,9 @@ import java.util.Map;
 
 @Component
 public class RecoveryMail implements com.webmall.identity.api.SellerMail {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RecoveryMail.class);
+    private static final String RESEND_ENDPOINT = "https://api.resend.com/emails";
+
     private final HttpClient client;
     private final Optional<SesV2Client> ses;
     private final String provider;
@@ -54,6 +59,10 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
     }
 
     private String marketplace = "";
+    private String endpoint = RESEND_ENDPOINT;
+
+    /** Lets a test point the Resend client at a local stand-in; production always uses the Resend API. */
+    void resendEndpoint(String value) { endpoint = value; }
 
     @Value("${WEBMALL_MARKETPLACE_ORIGIN:}")
     void marketplaceOrigin(String value) { marketplace = value.trim().replaceFirst("/$", ""); }
@@ -177,23 +186,70 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                     .content(c -> c.simple(m -> m.subject(s -> s.data(subject).charset("UTF-8"))
                             .body(b -> b.text(t -> t.data(text).charset("UTF-8")))))
                     .build();
-            ses.orElseThrow().sendEmail(message);
-            return;
+            try {
+                ses.orElseThrow().sendEmail(message);
+                return;
+            } catch (SdkException failure) {
+                refused("ses", failure instanceof AwsServiceException service ? service.statusCode() : 0,
+                        failure instanceof AwsServiceException service && service.awsErrorDetails() != null
+                                ? service.awsErrorDetails().errorCode() : null, failure);
+            }
+        } else {
+            sendWithResend(email, subject, text, keyId);
         }
+    }
+
+    private void sendWithResend(String email, String subject, String text, String keyId) {
+        int status = 0;
+        String reason = null;
+        Exception failure = null;
         try {
             var body = json.writeValueAsBytes(Map.of("from", from, "to", List.of(email), "subject", subject, "text", text));
-            var builder = HttpRequest.newBuilder(URI.create("https://api.resend.com/emails"))
+            var builder = HttpRequest.newBuilder(URI.create(endpoint))
                     .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + key)
                     .header("Content-Type", "application/json");
             if (keyId != null) builder.header("Idempotency-Key", keyId);
             var request = builder.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
-            int status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            status = response.statusCode();
             if (status / 100 == 2) return;
+            reason = resendReason(response.body());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (IOException ignored) {
-            // Never propagate a provider response, recipient or link.
+            failure = e;
+        } catch (IOException e) {
+            failure = e;
         }
+        refused("resend", status, reason, failure);
+    }
+
+    /** Resend names its refusals (validation_error, invalid_api_key ...); a name is safe to log, free text is not. */
+    private String resendReason(byte[] body) {
+        try {
+            if (body.length > 4096) return null;
+            return safeName(json.readTree(body).path("name").asText(null));
+        } catch (IOException | RuntimeException notJson) {
+            return null;
+        }
+    }
+
+    /** A provider's error code is logged only when it is a plain identifier, never when it could hold an address or link. */
+    private static String safeName(String name) {
+        return name != null && name.matches("[A-Za-z0-9_.-]{1,64}") ? name : null;
+    }
+
+    /**
+     * Records why a provider refused or never answered, so a rejected sender, a bad key and an SES sandbox can be told
+     * apart in the log. Only the provider, HTTP status, error code and exception types are written: never the recipient,
+     * the link, or the provider's message text, and the provider's exception is not attached as a cause.
+     */
+    private void refused(String via, int status, String reason, Exception failure) {
+        String type = failure == null ? "" : " failure=" + failure.getClass().getSimpleName();
+        Throwable root = failure;
+        while (root != null && root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String cause = root == null || root == failure ? "" : " cause=" + root.getClass().getSimpleName();
+        log.error("Email delivery failed provider={} status={} reason={}{}{}", via, status == 0 ? "none" : status,
+                safeName(reason) == null ? "none" : reason, type, cause);
         throw new IllegalStateException("Recovery email unavailable");
     }
 }
