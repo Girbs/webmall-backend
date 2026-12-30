@@ -28,7 +28,7 @@ public class CustomerOrderController {
     @PostMapping("/promotions")
     public com.webmall.sales.service.PromotionCheckout.Result promotions(
             @Valid @RequestBody com.webmall.sales.service.PromotionCheckout.Request request) {
-        access.limitCodes(com.webmall.shared.security.CustomerContextHolder.require().userId());
+        access.limitCodes("user:" + com.webmall.shared.security.CustomerContextHolder.require().userId());
         return promotions.review(request);
     }
 

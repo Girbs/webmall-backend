@@ -33,8 +33,8 @@ public class CustomerAccess {
 
     public void limitSource(String address) { recovery.throttleCustomer("source:" + address, 100); }
 
-    /** Coupon review is limited per account, so trying codes at speed from one login is refused (audit F-06). */
-    public void limitCodes(long userId) { recovery.throttleCustomer("codes:" + userId, 30); }
+    /** Coupon review is limited per caller (the account, or the source address for a guest), so trying codes at speed is refused (audit F-06). */
+    public void limitCodes(String caller) { recovery.throttleCustomer("codes:" + caller, 30); }
 
     public static class EmailUnavailable extends RuntimeException {}
 

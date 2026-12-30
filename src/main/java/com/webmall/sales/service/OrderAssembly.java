@@ -86,7 +86,7 @@ class OrderAssembly {
         line.setQuantity(a.quantity());
         line.setUnitPrice(price);
         line.setUnitCost(a.lot().getUnitCost());
-        line.setLineTotal(a.quantity().multiply(price).setScale(Quantities.SCALE, RoundingMode.HALF_UP));
+        line.setLineTotal(com.webmall.shared.domain.MinorUnits.round(a.quantity().multiply(price), order.getCurrency()));
         order.addLine(line);
         return line;
     }
@@ -146,7 +146,7 @@ class OrderAssembly {
             OrderLine line = addPhysical(order,a,price,catalogue.get(a.productId()).getParentId(),catalogue.get(a.productId()).getName());
             subtotal = subtotal.add(line.getLineTotal());
         }
-        var amounts = SaleAmounts.of(subtotal, company);
+        var amounts = SaleAmounts.ofOrder(subtotal, company);
         order.setSubtotal(subtotal);
         order.setTaxTotal(amounts.tax());
         order.setTotal(amounts.total());

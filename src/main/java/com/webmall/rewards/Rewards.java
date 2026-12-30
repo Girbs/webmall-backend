@@ -265,13 +265,30 @@ public class Rewards {
     }
 
     private void reverseBonus(long order) {
+        reverseBonus(order,null,null,null);
+    }
+
+    // A void refuses when the bonus was spent. A refund (actor not null) stands, because the money has already gone
+    // back: it takes what is left of the bonus and flags the rest for platform support (audit F-08).
+    private void reverseBonus(long order,Long actor,String key,Long company) {
         record Bonus(long userId,long points,String ruleId) {}
         db.sql("""
             select user_id,points,rule_id from reward_entry where order_id=? and reason='FIRST_PURCHASE'
             and not exists(select 1 from reward_entry where order_id=? and reason='BONUS_VOID')
             """).params(order,order).query(Bonus.class).optional().ifPresent(b->{
-                if(lock(b.userId)<b.points) throw refusal("Bonus points already spent. Contact support.");
-                move(b.userId,-b.points,"BONUS_VOID",Long.toString(order),b.ruleId,order);
+                long available=lock(b.userId);
+                long take=b.points;
+                if(available<b.points) {
+                    if(actor==null) throw refusal("Bonus points already spent. Contact support.");
+                    take=available;
+                    long shortfall=b.points-available;
+                    log.info("Rewards refund shortfall: {} bonus points",shortfall);
+                    db.sql("insert into platform_audit(actor_id,company_id,action,details) values(?,?,?,?)")
+                        .params(actor,company,"Points shortfall on refund",
+                            "order #"+order+" · "+shortfall+" bonus points could not be taken back, the customer had spent them · refund "+key)
+                        .update();
+                }
+                if(take>0) move(b.userId,-take,"BONUS_VOID",Long.toString(order),b.ruleId,order);
             });
     }
 
@@ -436,6 +453,11 @@ public class Rewards {
             return;
         }
         var history=refunds(order.getId());
+        // A refund is in the currency's minor unit, as a payment is (audit F-09). An order placed before that rule
+        // can carry a four-decimal total, and then its refunds may use the same precision.
+        int allowed=com.webmall.shared.domain.MinorUnits.precision(order.getTotal(),order.getCurrency());
+        check(request.amount.stripTrailingZeros().scale()<=allowed,
+            "Enter the amount returned with at most "+allowed+" decimals for "+order.getCurrency()+".");
         var received=history.stream().filter(x->x.paymentId==payment.getId()).map(Returned::amount)
             .reduce(BigDecimal.ZERO,BigDecimal::add);
         var returned=history.stream().filter(x->x.lineId==request.lineId).map(Returned::amount)
@@ -466,15 +488,31 @@ public class Rewards {
         var refunded=history.stream().map(Returned::amount).reduce(request.amount,BigDecimal::add);
         restoreTender(order.getId(),request.key,refunded,order.getTotal());
         reverseFunding(order.getId(),order.getCompanyId(),request.key,refunded,order.getTotal());
-        if(refunded.compareTo(order.getTotal())==0) reverseBonus(order.getId());
+        if(refunded.compareTo(order.getTotal())==0) reverseBonus(order.getId(),actor,request.key,order.getCompanyId());
         record Award(long userId,long points,String ruleId) {}
         db.sql("select user_id,points,rule_id from reward_entry where order_id=? and reason='PURCHASE'")
             .param(order.getId()).query(Award.class).optional().ifPresent(award->{
                 long available=lock(award.userId);
                 long target=refunded.multiply(BigDecimal.valueOf(award.points)).divide(order.getTotal(),0,RoundingMode.DOWN).longValueExact();
-                long delta=target+db.sql("select coalesce(sum(points),0) from reward_entry where order_id=? and reason='RETURN'")
+                // Points already taken back, plus points an earlier refund could not take because they were spent.
+                long settled=-db.sql("select coalesce(sum(points),0) from reward_entry where order_id=? and reason='RETURN'")
+                    .param(order.getId()).query(Long.class).single()
+                    +db.sql("select coalesce(sum(points),0) from reward_shortfall where order_id=?")
                     .param(order.getId()).query(Long.class).single();
-                if(delta>available) throw refusal("Points already spent. Contact platform support.");
+                long delta=target-settled;
+                if(delta>available) {
+                    // The customer already spent these points. The refund is real money the merchant has returned, so it
+                    // stands. Take back what is left and flag the rest for platform support (audit F-08).
+                    long shortfall=delta-available;
+                    log.info("Rewards refund shortfall: {} points",shortfall);
+                    db.sql("insert into reward_shortfall(order_id,user_id,refund_key,points) values(?,?,?,?)")
+                        .params(order.getId(),award.userId,request.key,shortfall).update();
+                    db.sql("insert into platform_audit(actor_id,company_id,action,details) values(?,?,?,?)")
+                        .params(actor,order.getCompanyId(),"Points shortfall on refund",
+                            "order #"+order.getId()+" · "+shortfall+" points could not be taken back, the customer had spent them · refund "
+                                +request.key).update();
+                    delta=available;
+                }
                 if(delta>0) move(award.userId,-delta,"RETURN",order.getId()+"-"+request.key,award.ruleId,order.getId());
             });
     }
@@ -602,7 +640,7 @@ public class Rewards {
             for(var entry:rules.entrySet()) {
                 var r=entry.getValue();
                 if(r.percentOff!=percent) continue;
-                var discount=percent?left.multiply(r.amount).movePointLeft(2).setScale(4,RoundingMode.HALF_UP):r.amount;
+                var discount=percent?com.webmall.shared.domain.MinorUnits.round(left.multiply(r.amount).movePointLeft(2),currency):r.amount;
                 if(r.cap!=null) discount=discount.min(r.cap);
                 discount=discount.min(left);
                 check(discount.signum()>0,"This coupon would not reduce the price.");

@@ -6,20 +6,29 @@ import com.webmall.sales.domain.OrderLine;
 import com.webmall.sales.domain.SalesOrder;
 import com.webmall.shared.exception.BusinessRuleException;
 import jakarta.validation.constraints.*;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.*;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 
 @Service
 @Transactional
-@RequiredArgsConstructor
 public class RewardService {
     private final JdbcClient db;
+    // How long after completion an order stays open to returns before Webmall's funding on it counts as ready to
+    // settle (audit F-04). A business decision: the default is 14 days and is set per environment.
+    private final Duration settlementWindow;
+
+    public RewardService(JdbcClient db,@Value("${webmall.rewards.settlement-window:14d}") Duration settlementWindow) {
+        if(settlementWindow.isNegative()) throw new IllegalArgumentException("The settlement window cannot be negative");
+        this.db=db;
+        this.settlementWindow=settlementWindow;
+    }
     public record Create(@NotBlank @Size(max=120) String name, Long companyId, Long productId, Long stockId,
                          @NotNull @Pattern(regexp="[A-Z]{3}") String currency,
                          @NotNull @DecimalMin("0.0001") @DecimalMax("99.9999") @Digits(integer=2,fraction=4) BigDecimal percentOff,
@@ -34,7 +43,8 @@ public class RewardService {
     public record Entry(long id,String name,String kind,String funding,String reference,String currency,BigDecimal amount,Instant createdAt) {}
     public record Settlement(String currency,BigDecimal payable,BigDecimal merchantDiscount,BigDecimal platformFunding,
                              BigDecimal voucherCredit,BigDecimal pointsCredit,BigDecimal restoredCredit,BigDecimal refunded,
-                             BigDecimal netEntitlement,BigDecimal committedFunding) {}
+                             BigDecimal netEntitlement,BigDecimal committedFunding,
+                             BigDecimal eligibleFunding,BigDecimal pendingFunding) {}
     public record Report(List<Reward> rewards,List<Entry> transactions,List<Settlement> settlements) {}
     private static void check(boolean valid,String message) {
         if (!valid) throw new BusinessRuleException(message);
@@ -90,14 +100,15 @@ public class RewardService {
             starts_at,ends_at,combinable,priority,created_by,offering,event_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """).params(c.name.trim(),tenant==null?"WEBMALL":"MERCHANT",company,c.productId,c.stockId,scope,
                 c.currency,c.percentOff,java.sql.Timestamp.from(c.startsAt),c.endsAt==null?null:java.sql.Timestamp.from(c.endsAt),c.combinable,c.priority,actor,c.offering,c.eventId).update();
-        if(tenant==null) audit(actor,"Promotion created",c.name.trim()+" · "+c.percentOff.stripTrailingZeros().toPlainString()+"% · "+c.currency
+        // A merchant's own change is recorded against its company; a platform campaign has none (audit F-12).
+        audit(actor,tenant,"Promotion created",c.name.trim()+" · "+c.percentOff.stripTrailingZeros().toPlainString()+"% · "+c.currency
             +(company==null?" · all merchants":" · merchant #"+company));
     }
 
-    // Platform-wide promotions have no single merchant, so the audit row carries no company.
-    private void audit(long actor,String action,String details) {
-        db.sql("insert into platform_audit(actor_id,company_id,action,details) values(?,null,?,?)")
-            .params(actor,action,details.length()>500?details.substring(0,500):details).update();
+    // The company is null for a platform-wide promotion, which has no single merchant.
+    private void audit(long actor,Long company,String action,String details) {
+        db.sql("insert into platform_audit(actor_id,company_id,action,details) values(?,?,?,?)")
+            .params(actor,company,action,details.length()>500?details.substring(0,500):details).update();
     }
 
     public Report report(Long tenant) {
@@ -107,13 +118,23 @@ public class RewardService {
             select t.id,r.name,t.kind,t.funding,o.reference,t.currency,t.amount,t.created_at
             from reward_transaction t join reward r on r.id=t.reward_id join sales_order o on o.id=t.order_id
             """+(tenant==null?"":" where t.company_id="+tenant)+" order by t.id desc limit 200").query(Entry.class).list();
+        // Funding is ready to settle only on an order that is completed, paid in full and past the return window
+        // (audit F-04). Everything else Webmall has committed is pending. The two parts add up to committed_funding.
         String summary="""
-            select currency,sum(payable) payable,sum(merchant_discount) merchant_discount,
-            sum(platform_funding) platform_funding,sum(voucher_credit) voucher_credit,sum(points_credit) points_credit,
-            sum(restored_credit) restored_credit,sum(refunded) refunded,sum(net_entitlement) net_entitlement,
-            sum(committed_funding) committed_funding from reward_reconciliation
+            select r.currency,sum(r.payable) payable,sum(r.merchant_discount) merchant_discount,
+            sum(r.platform_funding) platform_funding,sum(r.voucher_credit) voucher_credit,sum(r.points_credit) points_credit,
+            sum(r.restored_credit) restored_credit,sum(r.refunded) refunded,sum(r.net_entitlement) net_entitlement,
+            sum(r.committed_funding) committed_funding,
+            sum(case when e.order_id is null then 0 else r.committed_funding end) eligible_funding,
+            sum(case when e.order_id is null then r.committed_funding else 0 end) pending_funding
+            from reward_reconciliation r left join (
+                select o.id order_id from sales_order o where o.stage='COMPLETED'
+                and (select coalesce(sum(p.amount),0) from payment p where p.order_id=o.id and p.status='RECEIVED')>=o.total
+                and (select max(a.occurred_at) from order_activity a where a.order_id=o.id and a.event_type='COMPLETED')<=:cutoff
+            ) e on e.order_id=r.order_id
             """;
-        var totals=db.sql(summary+(tenant==null?"":" where company_id=:company")+" group by currency order by currency");
+        var totals=db.sql(summary+(tenant==null?"":" where r.company_id=:company")+" group by r.currency order by r.currency")
+            .param("cutoff",java.sql.Timestamp.from(Instant.now().minus(settlementWindow)));
         if(tenant!=null) totals=totals.param("company",tenant);
         return new Report(rules,entries,totals.query(Settlement.class).list());
     }
@@ -123,7 +144,7 @@ public class RewardService {
             .params(enabled,actor,id).update() : db.sql("update reward set enabled=?,updated_by=?,updated_at=current_timestamp where id=? and company_id=? and owner_type='MERCHANT'")
             .params(enabled,actor,id,tenant).update();
         check(count==1,"Reward unavailable.");
-        if(tenant==null) audit(actor,enabled?"Promotion activated":"Promotion deactivated","Promotion #"+id);
+        audit(actor,tenant,enabled?"Promotion activated":"Promotion deactivated","Promotion #"+id);
     }
 
     public record Allocation(Reward reward,OrderLine line,BigDecimal basis,BigDecimal amount) {}
@@ -142,7 +163,7 @@ public class RewardService {
             if(r.productId!=null && r.productId!=product) continue;
             if(r.stockId!=null && !r.stockId.equals(stock)) continue;
             if(!applied.isEmpty() && !r.combinable) continue;
-            var amount=left.multiply(r.percentOff).movePointLeft(2).setScale(4,RoundingMode.HALF_UP);
+            var amount=com.webmall.shared.domain.MinorUnits.round(left.multiply(r.percentOff).movePointLeft(2),currency);
             if(amount.signum()==0 || amount.compareTo(left)>=0) continue;
             applied.add(new Saving(r,left,amount));
             left=left.subtract(amount);
@@ -233,7 +254,7 @@ public class RewardService {
             }
         }
         order.setSubtotal(order.getSubtotal().subtract(merchant));
-        var amounts=SaleAmounts.of(order.getSubtotal(),company);
+        var amounts=SaleAmounts.ofOrder(order.getSubtotal(),company);
         order.setTaxTotal(amounts.tax());
         order.setTotal(amounts.total().subtract(platform));
     }

@@ -132,6 +132,12 @@ public class PaymentService {
             throw new BusinessRuleException("A cancelled order takes no payment");
         }
         BigDecimal amount = request.amount().setScale(4, RoundingMode.HALF_UP);
+        // A payment is in the currency's minor unit (audit F-09). An order placed before that rule can carry a
+        // four-decimal total, and then its payments may use the same precision so it can still be settled exactly.
+        int allowed = com.webmall.shared.domain.MinorUnits.precision(order.getTotal(), order.getCurrency());
+        if (request.amount().stripTrailingZeros().scale() > allowed)
+            throw new BusinessRuleException("Enter the amount received with at most " + allowed + " decimals for "
+                    + order.getCurrency());
         if (!"SALE".equals(order.getOrderType()) && order.getAcceptedAt()==null)
             throw new BusinessRuleException("The customer must accept the quote before payment");
         if (order.isScheduled() && "ACCEPTED".equals(order.getStage())

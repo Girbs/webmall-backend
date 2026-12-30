@@ -93,30 +93,58 @@ public class PromotionCheckout {
                 discounts.entrySet().stream().anyMatch(e->e.getValue().compareTo(request.approved.get(e.getKey()))!=0))
             throw new BusinessRuleException("Discounts changed. Review checkout again.");
         String group=UUID.randomUUID().toString();
-        var unallocated=new LinkedHashMap<>(discounts);
+        var shares=split(discounts,sorted.values().stream().map(Confirmation::total).toList());
+        var allocated=new HashMap<String,BigDecimal>();
         var placed=new ArrayList<CustomerOrderView>();
+        int position=0;
         for(var c:sorted.values()) {
-            var shares=new LinkedHashMap<String,BigDecimal>();
-            var room=c.total();
-            for(var e:unallocated.entrySet()) {
-                var share=e.getValue().min(room);
-                if(share.signum()>0) shares.put(e.getKey(),share);
-                e.setValue(e.getValue().subtract(share));
-                room=room.subtract(share);
-            }
-            var discount=c.total().subtract(room);
+            var mine=shares.get(position++);
+            var discount=mine.values().stream().reduce(BigDecimal.ZERO,BigDecimal::add);
             var order=guest==null ? orders.discounted(c,group,discount,hasCoupon) :
                     orders.guestPlace(c,group,guest.buyer,guest.contact,discount);
-            shares.forEach((code,value)->{
-                if(code.startsWith("@POINTS-")) {
-                    var total=discounts.get(code);
-                    var before=total.subtract(unallocated.get(code)).subtract(value);
-                    rewards.settlePoints(user,first.currency(),code,total,before,value,order.id());
-                } else rewards.redeem(code,order.id(),value);
+            mine.forEach((code,value)->{
+                var before=allocated.getOrDefault(code,BigDecimal.ZERO);
+                if(code.startsWith("@POINTS-")) rewards.settlePoints(user,first.currency(),code,discounts.get(code),before,value,order.id());
+                else rewards.redeem(code,order.id(),value);
+                allocated.put(code,before.add(value));
             });
             if(guest==null) placed.add(order);
-
         }
         return new Result(discounts,placed);
+    }
+
+    /**
+     * Shares each discount between the seller orders in proportion to their totals, so no seller absorbs a coupon
+     * because of its id (audit F-10). Cumulative rounding keeps the shares at four decimals and adding up to the
+     * discount. A share never exceeds what is left of its order; any such remainder goes to the next order with room.
+     */
+    static List<Map<String,BigDecimal>> split(Map<String,BigDecimal> discounts,List<BigDecimal> totals) {
+        var gross=totals.stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+        var room=new ArrayList<>(totals);
+        var shares=new ArrayList<Map<String,BigDecimal>>();
+        for(int i=0;i<totals.size();i++) shares.add(new LinkedHashMap<>());
+        for(var discount:discounts.entrySet()) {
+            var remaining=discount.getValue();
+            var running=BigDecimal.ZERO;
+            var settled=BigDecimal.ZERO;
+            for(int i=0;i<totals.size() && gross.signum()>0;i++) {
+                running=running.add(totals.get(i));
+                var cumulative=discount.getValue().multiply(running).divide(gross,4,RoundingMode.HALF_UP);
+                var share=cumulative.subtract(settled).min(room.get(i)).min(remaining);
+                settled=cumulative;
+                if(share.signum()<=0) continue;
+                shares.get(i).merge(discount.getKey(),share,BigDecimal::add);
+                room.set(i,room.get(i).subtract(share));
+                remaining=remaining.subtract(share);
+            }
+            for(int i=0;i<totals.size() && remaining.signum()>0;i++) {
+                var share=remaining.min(room.get(i));
+                if(share.signum()<=0) continue;
+                shares.get(i).merge(discount.getKey(),share,BigDecimal::add);
+                room.set(i,room.get(i).subtract(share));
+                remaining=remaining.subtract(share);
+            }
+        }
+        return shares;
     }
 }

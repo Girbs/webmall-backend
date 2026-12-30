@@ -63,6 +63,7 @@ service in another one gets `NXDOMAIN` (the portal then answers 502).
 | `WEBMALL_CORS_ALLOWED_ORIGINS` | optional | Only if a browser calls the backend directly (not the Railway setup) |
 | `WEBMALL_PROVISIONING_SECRET` | Private random secret, at least 32 bytes encoded as base64url | Match the WebmallBackend External Credential. Missing or short secrets disable provisioning. |
 | `WEBMALL_ACTIVATION_TTL` | `24h` by default | Positive invitation lifetime. See [activation operations](MERCHANT_ACTIVATION.md). |
+| `WEBMALL_REWARDS_SETTLEMENT_WINDOW` | `14d` by default | How long after an order is completed, and paid in full, its Webmall funding stays "pending" before it counts as "ready to settle" (audit F-04). Use `0s` for no wait. A business decision: confirm it before merchants rely on it. |
 | `SKIP_TESTS` | optional `true` | Skips the tests inside the Docker build (CI already ran them) if the Railway builder runs short of memory |
 | `JAVA_OPTS` | optional | Default `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` |
 

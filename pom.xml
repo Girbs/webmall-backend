@@ -15,6 +15,9 @@
 	<description>Webmall backend - single Spring Boot application (company, branch and inventory)</description>
 	<properties>
 		<java.version>17</java.version>
+		<!-- Spring Boot 3.3.4 manages Byte Buddy 1.14.19, which refuses to run Mockito on JDK 24 and newer (audit F-15).
+		     1.18.15 supports them and also runs on 17. -->
+		<byte-buddy.version>1.18.15</byte-buddy.version>
 		<aws.sdk.version>2.61.7</aws.sdk.version>
 	</properties>
 	<dependencies>
@@ -103,6 +106,27 @@
 
 	<build>
 		<plugins>
+			<plugin>
+				<!-- A JDK older than 17 otherwise fails later with "release version 17 not supported" (audit F-15). -->
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<version>3.5.0</version>
+				<executions>
+					<execution>
+						<id>require-jdk-17</id>
+						<phase>validate</phase>
+						<goals><goal>enforce</goal></goals>
+						<configuration>
+							<rules>
+								<requireJavaVersion>
+									<version>[17,)</version>
+									<message>WebMall needs JDK 17 or newer (CI and the Docker image use 17). This build runs on JDK ${java.specification.version}. Point JAVA_HOME at a JDK 17+ and retry.</message>
+								</requireJavaVersion>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>

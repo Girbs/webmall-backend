@@ -18,7 +18,7 @@ Other endpoints: `GET /webmall/api/v1/health` (used by the front end) and `GET /
 
 ## Run
 
-Requires JDK 17+ (no Maven install needed, the wrapper is included).
+Requires JDK 17 or newer (no Maven install needed, the wrapper is included). CI and the Docker image use 17. The build refuses an older JDK with a clear message. Byte Buddy is pinned in the pom so the tests also run on JDK 24 and newer (audit F-15).
 
 ```bash
 ./mvnw spring-boot:run

@@ -51,4 +51,38 @@ class CodeGuessingTests extends OrderTestSupport {
         String bystanderBasket = basket.replace(Long.toString(addressOf(guesser)), Long.toString(addressOf(bystander)));
         assertThat(review(bystander, bystanderBasket, currency, quote.get("total"), "GUESS-1")).isNotEqualTo("429");
     }
+
+    private int guestReview(String contact, String basket, String currency, Object total, String code) throws Exception {
+        String body = """
+                {"contact":%s,"checkout":{"orders":[{"basket":%s,"clientReference":"guess","currency":"%s","total":%s}],
+                 "codes":["%s"]},"key":"%s"}
+                """.formatted(contact, basket, currency, total, code, java.util.UUID.randomUUID());
+        return mvc.perform(post(AUTH + "/guest/promotions").secure(true).contentType("application/json").content(body))
+                .andReturn().getResponse().getStatus();
+    }
+
+    @Test
+    void aGuestCannotTryCodesWithoutLimitFromOneSource() throws Exception {
+        long product = pricedProduct(OWNER, "UNIT", "100");
+        stockIn(OWNER, defaultBranchId(OWNER), product, "5", "2");
+        String currency = fetch("/me", OWNER).get("currency").asText();
+        String seller = json.readTree(mvc.perform(get("/webmall/api/v1/marketplace/products/" + product))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("slug").asText();
+        String contact = """
+                {"firstName":"Gus","lastName":"Guest","email":"%s","addressLine1":"1 Main","city":"Toronto",
+                 "postalCode":"M5H","country":"CA","consent":true}
+                """.formatted(CustomerApiTests.uniqueEmail());
+        String basket = """
+                {"merchant":"%s","addressId":0,"lines":[{"productId":%d,"quantity":1}]}
+                """.formatted(seller, product);
+        var quote = json.readTree(mvc.perform(post(AUTH + "/guest/quote").secure(true).contentType("application/json")
+                .content("{\"contact\":" + contact + ",\"basket\":" + basket + "}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+
+        int allowed = 0;
+        for (int attempt = 0; attempt < 60; attempt++)
+            if (guestReview(contact, basket, currency, quote.get("total"), "GUESS-" + attempt) != 429) allowed++;
+        assertThat(allowed).as("a normal review session is not refused").isGreaterThanOrEqualTo(10);
+        assertThat(allowed).as("guesses allowed before the source is refused").isLessThan(60);
+    }
 }

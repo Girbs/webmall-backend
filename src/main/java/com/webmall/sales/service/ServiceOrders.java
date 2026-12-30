@@ -175,8 +175,9 @@ public class ServiceOrders {
         order.setStage("ACCEPTED");
         order.setAcceptedAt(Instant.now());
         order.setNotes(description);
-        var amounts = SaleAmounts.of(price,company);
-        order.setSubtotal(price);
+        var rounded = com.webmall.shared.domain.MinorUnits.round(price,company.currency());
+        var amounts = SaleAmounts.ofOrder(rounded,company);
+        order.setSubtotal(rounded);
         order.setTaxTotal(amounts.tax());
         order.setTotal(amounts.total());
         var line = new OrderLine();
@@ -189,7 +190,7 @@ public class ServiceOrders {
         line.setQuantity(BigDecimal.ONE);
         line.setUnitPrice(price);
         line.setUnitCost(BigDecimal.ZERO);
-        line.setLineTotal(price);
+        line.setLineTotal(rounded);
         order.addLine(line);
         campaigns.apply(order,company,event==null?"SERVICE":"EVENT",event);
         orders.saveAndFlush(order);
@@ -245,7 +246,7 @@ public class ServiceOrders {
             line.setQuantity(item.quantity());
             line.setUnitPrice(item.price());
             line.setUnitCost(BigDecimal.ZERO);
-            line.setLineTotal(item.price().multiply(item.quantity()));
+            line.setLineTotal(com.webmall.shared.domain.MinorUnits.round(item.price().multiply(item.quantity()),company.currency()));
             subtotal=subtotal.add(line.getLineTotal());
             order.addLine(line);
         }
@@ -260,7 +261,7 @@ public class ServiceOrders {
 
             subtotal=order.getLines().stream().map(OrderLine::getLineTotal).reduce(BigDecimal.ZERO,BigDecimal::add);
         }
-        var amounts = SaleAmounts.of(subtotal,company);
+        var amounts = SaleAmounts.ofOrder(subtotal,company);
         check(proposal.deposit().compareTo(amounts.total())<=0,"Deposit exceeds total");
         order.setSubtotal(subtotal);
         order.setTotal(amounts.total());

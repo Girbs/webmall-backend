@@ -41,7 +41,9 @@ class CheckoutApiTests extends OrderTestSupport {
         var company = fetch("/me", OWNER);
         var amount = java.math.BigDecimal.TEN;
         if (!company.path("pricesIncludeTax").asBoolean()) {
-            amount = amount.add(company.path("defaultTaxRate").decimalValue().movePointLeft(1));
+            // An order total is in whole cents (audit F-09), so 10 plus 14.975% tax is 11.50, not 11.4975.
+            amount = amount.add(company.path("defaultTaxRate").decimalValue().movePointLeft(1))
+                    .setScale(2, java.math.RoundingMode.HALF_UP);
         }
         String cart = """
                 {"branchId":%d,"lines":[{"productId":%d,"quantity":2}]}

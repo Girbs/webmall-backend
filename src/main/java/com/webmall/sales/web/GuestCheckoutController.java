@@ -55,7 +55,9 @@ public class GuestCheckoutController {
     public record Promo(@NotNull @Valid Contact contact,@NotNull @Valid PromotionCheckout.Request checkout,
                         @NotNull @Pattern(regexp="[a-f0-9-]{36}") String key) {}
     @PostMapping("/promotions")
-    public PromotionCheckout.Result promotions(@Valid @RequestBody Promo data) {
+    public PromotionCheckout.Result promotions(@Valid @RequestBody Promo data,HttpServletRequest request) {
+        // A guest has no account to count against, so code checks are counted per source address (audit F-06).
+        access.limitCodes("source:"+request.getRemoteAddr());
         if(data.checkout.approved()!=null) access.limit("guest:"+data.contact.email().toLowerCase(java.util.Locale.ROOT));
         return promotions.guest(data.checkout,data.contact,data.key);
     }
