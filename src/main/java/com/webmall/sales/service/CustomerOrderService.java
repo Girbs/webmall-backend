@@ -154,6 +154,8 @@ public class CustomerOrderService {
     }
 
     private SalesOrder prepare(PlaceOrderRequest request, CustomerContext ctx, String clientReference, boolean preview,Long pickup) {
+        // A quote builds the order without a customer, so the team check cannot rely on the customer id below.
+        if(preview) customerLookup.requireNotTeamOf(ctx.customerId(),request.companyId());
         return prepare(request,preview ? null : ctx.customerId(),clientReference,pickup,
                 customerLookup.activeAddress(ctx.customerId(),request.addressId()));
     }
@@ -163,6 +165,7 @@ public class CustomerOrderService {
         if (company.status() != CompanyStatus.ACTIVE || !company.sellsOnline() || !companies.licensed(company.id(), "COMMERCE")) {
             throw new BusinessRuleException(company.displayName() + " is not taking online orders");
         }
+        customerLookup.requireNotTeamOf(customerId, company.id());
 
         // A quote includes the delivery address, but never allocates an order number or writes stock.
         var location=pickup==null?null:activity.locations(company.id()).stream()
@@ -252,6 +255,7 @@ public class CustomerOrderService {
 
     @Transactional
     public Quote guestQuote(Preview data) {
+        customerLookup.requireNotTeamOf(data.contact().email(),companies.storefrontId(data.basket().merchant()));
         var o=prepare(request(data.basket(),null),null,null,data.basket().pickupBranch(),snapshot(data.contact()));
         return pricing(o);
     }

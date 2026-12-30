@@ -3,6 +3,7 @@ package com.webmall.rewards;
 import com.webmall.shared.exception.BusinessRuleException;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,7 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 @Transactional
+@Slf4j
 public class Rewards {
     private final JdbcClient db;
     @org.springframework.beans.factory.annotation.Value("${WEBMALL_MARKETPLACE_ORIGIN:}")
@@ -30,12 +32,15 @@ public class Rewards {
         public Rule { if(channel==null) channel="ONLINE"; }
     }
 
-    private static void check(boolean ok) {
-        check(ok,"Check promotion eligibility, dates, limits and currency.");
+    // Every refusal says what was wrong and is recorded for support. The log carries the reason only: no email, no code
+    // and no card detail, because a shopper's code is a secret and an email is personal data (audit F-12).
+    private static BusinessRuleException refusal(String message) {
+        log.info("Rewards refused: {}",message);
+        return new BusinessRuleException(message);
     }
 
     private static void check(boolean ok,String message) {
-        if (!ok) throw new BusinessRuleException(message);
+        if (!ok) throw refusal(message);
     }
 
     public record Adjustment(@NotNull UUID key,@NotBlank @Email @Size(max=254) String email,
@@ -43,13 +48,13 @@ public class Rewards {
     public record CustomerBalance(long customerId,long balance,long earned,long redeemed) {}
 
     public CustomerBalance adjust(long actor,Adjustment a) {
-        check(a.points!=0);
+        check(a.points!=0,"Enter a number of points other than zero.");
         record Account(long id,long userId) {}
         var account=db.sql("""
             select c.id,c.user_id from customer c join app_user u on c.user_id=u.id
             where lower(u.email)=lower(?) and c.verified_at is not null and u.status='ACTIVE'
             """).param(a.email.trim()).query(Account.class).optional()
-            .orElseThrow(()->new BusinessRuleException("Select an active verified customer."));
+            .orElseThrow(()->refusal("Select an active verified customer."));
         long user=account.userId;
         long before=lock(user);
         String reference=a.key.toString();
@@ -58,9 +63,10 @@ public class Rewards {
             """).params(user,reference).query(Long.class).optional();
         if(prior.isPresent()) {
             check(db.sql("select count(*) from reward_entry where id=? and issued_by=? and points=? and justification=?")
-                    .params(prior.get(),actor,a.points,a.reason.trim()).query(Long.class).single()==1);
+                    .params(prior.get(),actor,a.points,a.reason.trim()).query(Long.class).single()==1,
+                    "This request key was already used for a different adjustment.");
         } else {
-            if(before+a.points<0) throw new BusinessRuleException("Insufficient available points.");
+            if(before+a.points<0) throw refusal("Insufficient available points.");
             move(user,a.points,"ADJUSTMENT",reference,"platform-adjustment",null);
             db.sql("update reward_entry set issued_by=?,justification=? where user_id=? and reference=? and reason='ADJUSTMENT'")
                 .params(actor,a.reason.trim(),user,reference).update();
@@ -82,18 +88,24 @@ public class Rewards {
             @NotNull @Digits(integer=10,fraction=4) @PositiveOrZero BigDecimal amount,
             @NotNull @Digits(integer=10,fraction=4) @PositiveOrZero BigDecimal minimum,
             @Pattern(regexp="[A-Z0-9_-]{3,48}") String code, boolean percentOff,boolean compatible,
-            @Positive int maxUses,@NotNull Instant start,Instant end,@Positive @Max(1000) Integer perCustomerLimit) {}
+            @Positive int maxUses,@NotNull Instant start,Instant end,@Positive @Max(1000) Integer perCustomerLimit,
+            @Positive @Digits(integer=10,fraction=4) BigDecimal cap) {}
 
     public void configure(long actor,Setting s) {
         boolean promo=s.kind.equals("PROMOTION");
         boolean earn=Set.of("ORDER_COMPLETED","REGISTRATION","FIRST_PURCHASE").contains(s.kind);
-        check(promo==(s.code!=null) && (promo || s.maxUses==1));
-        check(!s.percentOff || promo);
-        check(promo || s.kind.equals("WELCOME") ? s.points==0 : s.points>0);
-        check(!earn || s.amount.signum()==0);
+        check(promo==(s.code!=null),"A promotion needs a code, and no other kind of rule takes one.");
+        check(promo || s.maxUses==1,"Only a coupon code can be used more than once.");
+        check(!s.percentOff || promo,"Only a coupon code can be a percentage.");
+        check(promo || s.kind.equals("WELCOME") ? s.points==0 : s.points>0,
+                "A coupon code or welcome rule carries no points, and any other rule needs a points value.");
+        check(!earn || s.amount.signum()==0,"An earning rule is set in points, so leave the amount at zero.");
         check(promo || s.perCustomerLimit==null,"A per-customer limit applies to coupon codes only.");
+        // A percentage code made here is funded by Webmall, so it must state the most one use can cost (audit F-05).
+        check(!s.percentOff || s.cap!=null,"A percentage code needs a cap: the most one use can discount.");
+        check(s.cap==null || s.percentOff,"A cap applies to percentage codes only.");
         boolean fresh=db.sql("select count(*) from reward_rule where id=?").param(s.key.toString()).query(Long.class).single()==0;
-        publish(new Rule(s.key.toString(),s.kind,s.currency,s.start,s.end,s.points,s.amount,s.minimum,null,
+        publish(new Rule(s.key.toString(),s.kind,s.currency,s.start,s.end,s.points,s.amount,s.minimum,s.cap,
             s.percentOff,s.compatible,s.maxUses,s.title,s.code,Long.toString(actor),"ONLINE"));
         if(fresh && s.perCustomerLimit!=null)
             db.sql("update reward_rule set per_customer_limit=? where id=?").params(s.perCustomerLimit,s.key.toString()).update();
@@ -143,11 +155,14 @@ public class Rewards {
 
     public void publish(Rule r) {
         boolean promo=r.kind.equals("PROMOTION");
-        check(promo==(r.code!=null) && (!r.percentOff || r.amount.compareTo(BigDecimal.valueOf(100))<=0));
-        check(r.endsAt==null || r.endsAt.isAfter(r.effectiveFrom));
-        check(!r.kind.equals("POINTS_CONVERSION") || (!r.percentOff && r.points>0));
-        check(Set.of("REFERRAL_REWARD","ORDER_COMPLETED","REGISTRATION","FIRST_PURCHASE").contains(r.kind) ? r.points>0 : r.amount.signum()>0);
-        check(promo || (r.maxUses==1 && r.channel.equals("ONLINE")));
+        check(promo==(r.code!=null),"A promotion needs a code, and no other kind of rule takes one.");
+        check(!r.percentOff || r.amount.compareTo(BigDecimal.valueOf(100))<=0,"A percentage cannot be more than 100.");
+        check(r.endsAt==null || r.endsAt.isAfter(r.effectiveFrom),"The end must come after the start.");
+        check(!r.kind.equals("POINTS_CONVERSION") || (!r.percentOff && r.points>0),
+                "A conversion rule is a fixed amount for a number of points.");
+        check(Set.of("REFERRAL_REWARD","ORDER_COMPLETED","REGISTRATION","FIRST_PURCHASE").contains(r.kind) ? r.points>0 : r.amount.signum()>0,
+                "An earning rule needs points, and any other rule needs an amount above zero.");
+        check(promo || (r.maxUses==1 && r.channel.equals("ONLINE")),"Only a coupon code can be used more than once or in store.");
         var previous=db.sql("select * from reward_rule where id=?").param(r.id).query(Rule.class).optional();
         if(previous.isPresent()) {
             var old=previous.get();
@@ -155,7 +170,8 @@ public class Rewards {
                     && Objects.equals(old.endsAt,r.endsAt) && old.points==r.points && old.amount.compareTo(r.amount)==0
                     && old.minimum.compareTo(r.minimum)==0 && Objects.compare(old.cap,r.cap,Comparator.nullsFirst(BigDecimal::compareTo))==0
                     && old.percentOff==r.percentOff && old.compatible==r.compatible && old.maxUses==r.maxUses
-                    && old.channel.equals(r.channel) && old.title.equals(r.title) && Objects.equals(old.code,r.code) && old.approvedBy.equals(r.approvedBy));
+                    && old.channel.equals(r.channel) && old.title.equals(r.title) && Objects.equals(old.code,r.code) && old.approvedBy.equals(r.approvedBy),
+                    "A rule with this id already exists with different terms.");
             return;
         }
         db.sql("""
@@ -215,7 +231,7 @@ public class Rewards {
 
     private void move(long user,long points,String reason,String reference,String rule,Long order) {
         check(db.sql("update app_user set reward_points_balance=reward_points_balance+? where id=? and reward_points_balance+?>=0")
-                .params(points,user,points).update()==1);
+                .params(points,user,points).update()==1,"The points balance cannot go below zero.");
         db.sql("insert into reward_entry(user_id,points,reason,reference,rule_id,order_id) values(:u,:p,:t,:ref,:r,:o)")
                 .param("u",user).param("p",points).param("t",reason).param("ref",reference).param("r",rule).param("o",order).update();
     }
@@ -254,7 +270,7 @@ public class Rewards {
             select user_id,points,rule_id from reward_entry where order_id=? and reason='FIRST_PURCHASE'
             and not exists(select 1 from reward_entry where order_id=? and reason='BONUS_VOID')
             """).params(order,order).query(Bonus.class).optional().ifPresent(b->{
-                if(lock(b.userId)<b.points) throw new BusinessRuleException("Bonus points already spent. Contact support.");
+                if(lock(b.userId)<b.points) throw refusal("Bonus points already spent. Contact support.");
                 move(b.userId,-b.points,"BONUS_VOID",Long.toString(order),b.ruleId,order);
             });
     }
@@ -266,7 +282,7 @@ public class Rewards {
             select user_id,points,rule_id from reward_entry where order_id=? and reason='PURCHASE'
             and not exists(select 1 from reward_entry where order_id=? and reason='PURCHASE_VOID')
             """).params(order,order).query(Earned.class).optional().ifPresent(e -> {
-                if(lock(e.userId)<e.points) throw new BusinessRuleException("Earned points have been spent. Review this payment with the platform.");
+                if(lock(e.userId)<e.points) throw refusal("Earned points have been spent. Review this payment with the platform.");
                 move(e.userId,-e.points,"PURCHASE_VOID",Long.toString(order),e.ruleId,order);
             });
         record Award(long userId,long points,String ruleId,String reference) {}
@@ -289,8 +305,8 @@ public class Rewards {
         String ref=key.toString();
         if(db.sql("select count(*) from reward_entry where user_id=? and reason='COUPON_CONVERSION' and reference=?")
                 .params(user,ref).query(Long.class).single()>0) return;
-        var rule=active("POINTS_CONVERSION",currency,Instant.now()).orElseThrow(()->new BusinessRuleException("Conversion unavailable."));
-        if(balance<rule.points) throw new BusinessRuleException("Insufficient reward points.");
+        var rule=active("POINTS_CONVERSION",currency,Instant.now()).orElseThrow(()->refusal("Conversion unavailable."));
+        if(balance<rule.points) throw refusal("Insufficient reward points.");
         move(user,-rule.points,"COUPON_CONVERSION",ref,rule.id,null);
         issue(user,rule.id,ref);
     }
@@ -312,7 +328,7 @@ public class Rewards {
             select u.id from app_user u join customer c on c.user_id=u.id
             where lower(u.email)=lower(?) and c.verified_at is not null and u.status='ACTIVE'
             """).param(grant.email.trim()).query(Long.class).optional()
-            .orElseThrow(()->new BusinessRuleException("Select an active verified customer."));
+            .orElseThrow(()->refusal("Select an active verified customer."));
         lock(user);
         String source="credit-"+grant.key;
         if(db.sql("select count(*) from reward_coupon where source=?").param(source).query(Long.class).single()>0) {
@@ -320,7 +336,7 @@ public class Rewards {
                 select count(*) from reward_coupon where source=? and user_id=? and operator_id=? and credit_type=?
                 and credit_currency=? and face_value=? and memo=?
                 """).params(source,user,actor,grant.type,grant.currency,grant.amount,grant.reason.trim())
-                    .query(Long.class).single()==1);
+                    .query(Long.class).single()==1,"This request key was already used for a different voucher.");
             return;
         }
         check(grant.expiresAt==null || grant.expiresAt.isAfter(Instant.now()),"The expiry must be in the future.");
@@ -388,8 +404,8 @@ public class Rewards {
                     from reward_coupon c join reward_rule r on r.id=c.rule_id group by r.kind
                     """).query().listOfRows(),
                 db.sql("""
-                    select currency,sum(platform_funding) committed from reward_settlement
-                    where platform_funding>0 group by currency
+                    select currency,sum(committed_funding) committed from reward_reconciliation
+                    where committed_funding>0 group by currency
                     """).query().listOfRows());
     }
 
@@ -415,7 +431,8 @@ public class Rewards {
         if(prior.isPresent()) {
             var entry=prior.get();
             check(entry.paymentId==payment.getId() && entry.lineId==request.lineId &&
-                entry.amount.compareTo(request.amount)==0 && entry.reason.equals(request.reason.trim()));
+                entry.amount.compareTo(request.amount)==0 && entry.reason.equals(request.reason.trim()),
+                "This refund key was already used for a different refund.");
             return;
         }
         var history=refunds(order.getId());
@@ -434,12 +451,12 @@ public class Rewards {
         var basis=weights.stream().map(Weight::basis).reduce(BigDecimal.ZERO,BigDecimal::add);
         var before=weights.stream().filter(w->w.id<request.lineId).map(Weight::basis).reduce(BigDecimal.ZERO,BigDecimal::add);
         var weight=weights.stream().filter(w->w.id==request.lineId && w.basis.signum()>0).findFirst()
-            .orElseThrow(()->new BusinessRuleException("Select an eligible order line."));
+            .orElseThrow(()->refusal("Select an eligible order line."));
         var eligible=before.add(weight.basis).multiply(order.getTotal()).divide(basis,4,RoundingMode.HALF_UP)
             .subtract(before.multiply(order.getTotal()).divide(basis,4,RoundingMode.HALF_UP));
         if(received.add(request.amount).compareTo(payment.getAmount())>0 ||
            returned.add(request.amount).compareTo(eligible)>0)
-            throw new BusinessRuleException("Refund exceeds the remaining receipt or line amount.");
+            throw refusal("Refund exceeds the remaining receipt or line amount.");
         db.sql("""
             insert into reward_transaction(customer_id,order_id,line_id,company_id,funding,kind,payment_id,
             refund_key,reason,recorded_by,amount,basis,percent_off,currency)
@@ -448,6 +465,7 @@ public class Rewards {
                 request.key,request.reason.trim(),actor,request.amount,eligible,order.getCurrency()).update();
         var refunded=history.stream().map(Returned::amount).reduce(request.amount,BigDecimal::add);
         restoreTender(order.getId(),request.key,refunded,order.getTotal());
+        reverseFunding(order.getId(),order.getCompanyId(),request.key,refunded,order.getTotal());
         if(refunded.compareTo(order.getTotal())==0) reverseBonus(order.getId());
         record Award(long userId,long points,String ruleId) {}
         db.sql("select user_id,points,rule_id from reward_entry where order_id=? and reason='PURCHASE'")
@@ -456,17 +474,20 @@ public class Rewards {
                 long target=refunded.multiply(BigDecimal.valueOf(award.points)).divide(order.getTotal(),0,RoundingMode.DOWN).longValueExact();
                 long delta=target+db.sql("select coalesce(sum(points),0) from reward_entry where order_id=? and reason='RETURN'")
                     .param(order.getId()).query(Long.class).single();
-                if(delta>available) throw new BusinessRuleException("Points already spent. Contact platform support.");
+                if(delta>available) throw refusal("Points already spent. Contact platform support.");
                 if(delta>0) move(award.userId,-delta,"RETURN",order.getId()+"-"+request.key,award.ruleId,order.getId());
             });
     }
 
     // Cumulative allocation prevents rounding drift across a sequence of partial returns.
+    // Every redemption on the order is reduced in proportion, so Webmall stops owing the merchant for returned goods.
+    // Only vouchers and checkout points give value back to the customer: wallet_credit reads vouchers alone, and a
+    // used promotion code stays used. Whether a converted-points coupon should return to the customer is a policy
+    // decision (audit F-08), so this change leaves it untouched.
     private void restoreTender(long order,String key,BigDecimal returned,BigDecimal total) {
         db.sql("""
             update reward_redemption set restored=round(contribution*?/?,4)
-            where order_id=? and released_at is null and code in
-            (select code from reward_coupon where credit_type is not null or source like 'checkout:%')
+            where order_id=? and released_at is null
             """).params(returned,total,order).update();
         record Debit(long userId,long points,String ruleId) {}
         db.sql("select user_id,points,rule_id from reward_entry where order_id=? and reason='CHECKOUT'")
@@ -478,6 +499,22 @@ public class Rewards {
                         .param(order).query(Long.class).single();
                 if(target>prior) move(debit.userId,target-prior,"RESTORE",order+"-"+key,debit.ruleId,order);
             });
+    }
+
+    // Webmall-funded percentage campaigns are reversed per original row. The target is cumulative and the delta is
+    // written once per refund key, so partial returns add up to the whole share and a repeated key adds nothing.
+    private void reverseFunding(long order,long company,String key,BigDecimal returned,BigDecimal total) {
+        record Share(long id,BigDecimal amount,BigDecimal reversed) {}
+        for(var share:db.sql("""
+                select t.id,t.amount,coalesce((select sum(x.amount) from reward_reversal x where x.original_id=t.id),0) reversed
+                from reward_transaction t where t.order_id=? and t.kind='REDEEM' and t.funding='WEBMALL'
+                and not exists(select 1 from reward_transaction r where r.original_id=t.id) order by t.id
+                """).param(order).query(Share.class).list()) {
+            var delta=share.amount.multiply(returned).divide(total,4,RoundingMode.HALF_UP).min(share.amount)
+                    .subtract(share.reversed);
+            if(delta.signum()>0) db.sql("insert into reward_reversal(original_id,order_id,company_id,refund_key,amount) values(?,?,?,?,?)")
+                    .params(share.id,order,company,key,delta).update();
+        }
     }
 
     public void release(long order) {
@@ -515,21 +552,21 @@ public class Rewards {
     public Map<String,BigDecimal> price(long user,List<String> codes,String currency,BigDecimal gross,
                                          String channel,boolean automatic) {
         var sorted=new TreeSet<>(codes);
-        check(sorted.size()==codes.size());
+        check(sorted.size()==codes.size(),"Each code can be used once per order.");
         var rules=new LinkedHashMap<String,Rule>();
         var credits=new LinkedHashMap<String,BigDecimal>();
         var points=sorted.stream().filter(k->k.startsWith("@POINTS-")).toList();
-        check(points.size()<=1);
+        check(points.size()<=1,"Use one points redemption per order.");
         sorted.removeAll(points);
         for(String code:sorted) {
             var id=db.sql("""
                 select rule_id from reward_coupon where code=? and source not like 'checkout:%' and (user_id is null or user_id=?) for update
                 """).params(code,user).query(String.class).optional()
-                    .orElseThrow(()->new BusinessRuleException("Coupon unavailable."));
+                    .orElseThrow(()->refusal("Coupon unavailable."));
             if(id.equals("platform-adjustment")) {
                 var credit=db.sql("select * from wallet_credit where code=? and user_id=?")
                     .params(code,user).query(Credit.class).optional()
-                    .orElseThrow(()->new BusinessRuleException("Credit unavailable."));
+                    .orElseThrow(()->refusal("Credit unavailable."));
                 check(channel.equals("ONLINE"),"This voucher can only be used online.");
                 check(currency.equals(credit.currency),"This voucher uses a different currency.");
                 check(!"REVOKED".equals(credit.status),"This voucher has been revoked.");
@@ -559,7 +596,7 @@ public class Rewards {
             rules.put(code,r);
         }
         var result=new LinkedHashMap<String,BigDecimal>();
-        if(automatic || rules.size()>1) check(rules.values().stream().allMatch(Rule::compatible));
+        if(automatic || rules.size()>1) check(rules.values().stream().allMatch(Rule::compatible),"These offers cannot be combined.");
         var left=gross;
         for(boolean percent:new boolean[]{false,true}) {
             for(var entry:rules.entrySet()) {
@@ -568,24 +605,26 @@ public class Rewards {
                 var discount=percent?left.multiply(r.amount).movePointLeft(2).setScale(4,RoundingMode.HALF_UP):r.amount;
                 if(r.cap!=null) discount=discount.min(r.cap);
                 discount=discount.min(left);
-                check(discount.signum()>0);
+                check(discount.signum()>0,"This coupon would not reduce the price.");
                 result.put(entry.getKey(),discount);
                 left=left.subtract(discount);
             }
         }
         if(!points.isEmpty()) {
-            check(user>0 && channel.equals("ONLINE"));
+            check(user>0,"Sign in to spend points.");
+            check(channel.equals("ONLINE"),"Points can only be spent online.");
             var token=points.get(0);
             var rate=conversion(currency,token);
             long count=Long.parseLong(token.substring(8));
-            check(lock(user)>=count && gross.compareTo(rate.minimum)>=0);
+            check(lock(user)>=count,"You do not have that many points.");
+            check(gross.compareTo(rate.minimum)>=0,"Spend at least "+rate.minimum.stripTrailingZeros().toPlainString()+" to spend points.");
             var value=rate.amount.multiply(BigDecimal.valueOf(count/rate.points));
-            if(value.compareTo(left)>0) throw new BusinessRuleException("Select fewer points for this checkout.");
+            if(value.compareTo(left)>0) throw refusal("Select fewer points for this checkout.");
             result.put(token,value);
             left=left.subtract(value);
         }
         for(var credit:credits.entrySet()) {
-            check(left.signum()>0);
+            check(left.signum()>0,"The order is already covered, so this voucher is not needed.");
             var amount=left.min(credit.getValue());
             result.put(credit.getKey(),amount);
             left=left.subtract(amount);
@@ -594,10 +633,11 @@ public class Rewards {
     }
 
     private Rule conversion(String currency,String token) {
-        check(token.matches("@POINTS-[1-9][0-9]{0,11}"));
+        check(token.matches("@POINTS-[1-9][0-9]{0,11}"),"That points amount is not valid.");
         var rate=active("POINTS_CONVERSION",currency,Instant.now())
-                .orElseThrow(()->new BusinessRuleException("Conversion unavailable."));
-        check(rate.points>0 && Long.parseLong(token.substring(8))%rate.points==0);
+                .orElseThrow(()->refusal("Conversion unavailable."));
+        check(rate.points>0 && Long.parseLong(token.substring(8))%rate.points==0,
+                "Points must be spent in a multiple of "+rate.points+".");
         return rate;
     }
 
@@ -605,12 +645,13 @@ public class Rewards {
                              BigDecimal amount,long order) {
         var rate=conversion(currency,token);
         long count=Long.parseLong(token.substring(8));
-        check(rate.amount.multiply(BigDecimal.valueOf(count/rate.points)).compareTo(total)==0);
+        check(rate.amount.multiply(BigDecimal.valueOf(count/rate.points)).compareTo(total)==0,
+                "The points no longer match the order total. Review the order and try again.");
         // Cumulative rounding conserves integer points across merchant orders.
         var scale=BigDecimal.valueOf(count);
         long units=before.add(amount).multiply(scale).divide(total,0,RoundingMode.HALF_UP).longValueExact()
                 -before.multiply(scale).divide(total,0,RoundingMode.HALF_UP).longValueExact();
-        check(lock(user)>=units);
+        check(lock(user)>=units,"You no longer have enough points for this order.");
         move(user,-units,"CHECKOUT",Long.toString(order),rate.id,order);
         String code="PTS-"+UUID.randomUUID();
         db.sql("insert into reward_coupon(code,rule_id,user_id,source) values(?,?,?,?)")

@@ -120,6 +120,7 @@ public class ServiceOrders {
     }
 
     private SalesOrder newOrder(long companyId, long customerId) {
+        customerLookup.requireNotTeamOf(customerId, companyId);
         var company = companies.getView(companyId);
         var branch = branches.activeBranchIdsDefaultFirst(companyId).stream().findFirst()
                 .orElseThrow(() -> new BusinessRuleException("No active location"));

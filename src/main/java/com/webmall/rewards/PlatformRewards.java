@@ -22,7 +22,8 @@ public class PlatformRewards {
 
     public record Money(String currency,BigDecimal amount) {}
     public record Overview(long customersWithPoints,long pointsOutstanding,long pointsIssued30d,long pointsSpent30d,
-                           long activeRules,long activePromotions,List<Money> voucherLiability,List<Money> platformFunding) {}
+                           long activeRules,long activePromotions,List<Money> voucherLiability,List<Money> platformFunding,
+                           List<Money> pointsValue) {}
     public record CustomerRow(long id,String email,String name,long balance,boolean verified) {}
     public record Entry(long id,String email,long points,String reason,String reference,String ruleId,
                         Long orderId,String justification,Instant createdAt) {}
@@ -58,10 +59,26 @@ public class PlatformRewards {
         var liability=db.sql("select currency,sum(balance) amount from wallet_credit where status='ACTIVE' group by currency order by currency")
                 .query(Money.class).list();
         var funding=db.sql("""
-            select currency,sum(platform_funding) amount from reward_settlement where platform_funding>0
+            select currency,sum(committed_funding) amount from reward_reconciliation where committed_funding>0
             group by currency order by currency
             """).query(Money.class).list();
-        return new Overview(holders,outstanding,issued,Math.max(0,spent),rules,promotions,liability,funding);
+        return new Overview(holders,outstanding,issued,Math.max(0,spent),rules,promotions,liability,funding,
+                pointsValue(outstanding));
+    }
+
+    // An estimate, not a liability: a point is priced when it is spent, at the conversion rate in force then, and a point
+    // carries no currency. This values today's balance at today's rate in each currency that has one (audit F-16).
+    private List<Money> pointsValue(long outstanding) {
+        record Rate(String currency,long points,BigDecimal amount,Instant endsAt) {}
+        var latest=new LinkedHashMap<String,Rate>();
+        for(var rate:db.sql("""
+                select currency,points,amount,ends_at from reward_rule where kind='POINTS_CONVERSION' and points>0
+                and effective_from<=current_timestamp order by currency,effective_from desc
+                """).query(Rate.class).list()) latest.putIfAbsent(rate.currency,rate);
+        var now=Instant.now();
+        return latest.values().stream().filter(rate->rate.endsAt==null || now.isBefore(rate.endsAt))
+                .map(rate->new Money(rate.currency,rate.amount.multiply(BigDecimal.valueOf(outstanding))
+                        .divide(BigDecimal.valueOf(rate.points),4,java.math.RoundingMode.HALF_UP))).toList();
     }
 
     private static final String ENTRIES="""

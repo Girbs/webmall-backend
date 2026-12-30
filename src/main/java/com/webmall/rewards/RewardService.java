@@ -33,7 +33,8 @@ public class RewardService {
     public record Target(long productId,String name,Long stockId,String reference,BigDecimal price,BigDecimal cost,BigDecimal available) {}
     public record Entry(long id,String name,String kind,String funding,String reference,String currency,BigDecimal amount,Instant createdAt) {}
     public record Settlement(String currency,BigDecimal payable,BigDecimal merchantDiscount,BigDecimal platformFunding,
-                             BigDecimal voucherCredit,BigDecimal pointsCredit,BigDecimal restoredCredit,BigDecimal refunded,BigDecimal netEntitlement) {}
+                             BigDecimal voucherCredit,BigDecimal pointsCredit,BigDecimal restoredCredit,BigDecimal refunded,
+                             BigDecimal netEntitlement,BigDecimal committedFunding) {}
     public record Report(List<Reward> rewards,List<Entry> transactions,List<Settlement> settlements) {}
     private static void check(boolean valid,String message) {
         if (!valid) throw new BusinessRuleException(message);
@@ -109,7 +110,8 @@ public class RewardService {
         String summary="""
             select currency,sum(payable) payable,sum(merchant_discount) merchant_discount,
             sum(platform_funding) platform_funding,sum(voucher_credit) voucher_credit,sum(points_credit) points_credit,
-            sum(restored_credit) restored_credit,sum(refunded) refunded,sum(net_entitlement) net_entitlement from reward_reconciliation
+            sum(restored_credit) restored_credit,sum(refunded) refunded,sum(net_entitlement) net_entitlement,
+            sum(committed_funding) committed_funding from reward_reconciliation
             """;
         var totals=db.sql(summary+(tenant==null?"":" where company_id=:company")+" group by currency order by currency");
         if(tenant!=null) totals=totals.param("company",tenant);

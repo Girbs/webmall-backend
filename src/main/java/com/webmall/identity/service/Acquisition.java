@@ -79,13 +79,21 @@ public class Acquisition {
         if (buyer.match()!=null) {
             var match=lookup(buyer.email(),ctx);
             if (buyer.match()!=match.id()) throw new BusinessRuleException("Search again before checkout.");
+            refuseTeam(customers.teamMemberships(match.id(),ctx.companyId()));
             return match.id();
         }
         if (buyer.email().matches("[+][1-9][0-9]{7,14}")) {
             if (!whatsapp.enabled()) throw new BusinessRuleException("WhatsApp is unavailable. Use email or continue as walk-in.");
         } else if (!buyer.email().matches("[^@\\s]+@[^@\\s]+[.][^@\\s]+")) throw new BusinessRuleException("Enter a complete email address.");
+        refuseTeam(customers.teamMembershipsByEmail(buyer.email(),ctx.companyId()));
         if (!buyer.consent()) throw new BusinessRuleException("Registration requires consent.");
         return create(buyer,ctx,branch,null).getId();
+    }
+
+    // A team member cannot be the buyer of their own company's sale: it would earn Webmall-funded rewards on a sale
+    // the company controls end to end.
+    private static void refuseTeam(long memberships) {
+        if (memberships > 0) throw new BusinessRuleException("You cannot place an order with the company you work for.");
     }
 
     void attribute(Customer c, String code, Long fallback) {

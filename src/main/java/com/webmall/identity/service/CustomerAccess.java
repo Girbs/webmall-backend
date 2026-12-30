@@ -33,6 +33,9 @@ public class CustomerAccess {
 
     public void limitSource(String address) { recovery.throttleCustomer("source:" + address, 100); }
 
+    /** Coupon review is limited per account, so trying codes at speed from one login is refused (audit F-06). */
+    public void limitCodes(long userId) { recovery.throttleCustomer("codes:" + userId, 30); }
+
     public static class EmailUnavailable extends RuntimeException {}
 
     private void checkMail(String email) {

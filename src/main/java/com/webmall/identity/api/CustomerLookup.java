@@ -27,4 +27,13 @@ public interface CustomerLookup {
 
     /** Serializes one customer's order placements for the rest of the transaction (idempotent retries, no doubles). */
     void lockForOrdering(Long customerId);
+
+    /**
+     * Refuses an order when the customer is an active member of the selling company's own team. Webmall-funded
+     * rewards must not be earned on sales the company controls end to end.
+     */
+    void requireNotTeamOf(Long customerId, Long companyId);
+
+    /** The same refusal for a buyer known only by e-mail address, such as a guest who has not paid yet. */
+    void requireNotTeamOf(String email, Long companyId);
 }

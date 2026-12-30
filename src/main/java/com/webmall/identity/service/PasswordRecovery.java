@@ -78,8 +78,24 @@ public class PasswordRecovery {
             shopperAttempts.clear();
             window = Instant.now().plusSeconds(300);
         }
-        if (counters.size() >= capacity || counters.merge(key, 1, Integer::sum) > attempts)
+        // A full table must not refuse everybody: a caller who invents many keys would lock out every other shopper
+        // (audit F-06). Make room by dropping the key with the fewest attempts, so keys near their limit stay tracked.
+        if (counters.size() >= capacity && !counters.containsKey(key)) evictLeastUsed(counters);
+        if (counters.merge(key, 1, Integer::sum) > attempts)
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    private static void evictLeastUsed(Map<String, Integer> counters) {
+        String victim = null;
+        int fewest = Integer.MAX_VALUE;
+        for (var entry : counters.entrySet()) {
+            if (entry.getValue() < fewest) {
+                fewest = entry.getValue();
+                victim = entry.getKey();
+                if (fewest <= 1) break;
+            }
+        }
+        if (victim != null) counters.remove(victim);
     }
 
     boolean reserved(String email) { return platformEmail.equalsIgnoreCase(email); }

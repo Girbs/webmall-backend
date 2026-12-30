@@ -23,10 +23,12 @@ public class CustomerOrderController {
 
     private final com.webmall.sales.service.PromotionCheckout promotions;
     private final CustomerOrderService orders;
+    private final com.webmall.identity.service.CustomerAccess access;
 
     @PostMapping("/promotions")
     public com.webmall.sales.service.PromotionCheckout.Result promotions(
             @Valid @RequestBody com.webmall.sales.service.PromotionCheckout.Request request) {
+        access.limitCodes(com.webmall.shared.security.CustomerContextHolder.require().userId());
         return promotions.review(request);
     }
 
@@ -34,7 +36,9 @@ public class CustomerOrderController {
     private final OrderWorkflow workflow;
     private final OrderActivity activity;
 
-    public CustomerOrderController(com.webmall.sales.service.PromotionCheckout promotions, CustomerOrderService orders, OrderWorkflow workflow, OrderActivity activity) {
+    public CustomerOrderController(com.webmall.sales.service.PromotionCheckout promotions, CustomerOrderService orders, OrderWorkflow workflow, OrderActivity activity,
+                                   com.webmall.identity.service.CustomerAccess access) {
+        this.access=access;
         this.workflow=workflow;
         this.activity=activity;
         this.promotions=promotions;

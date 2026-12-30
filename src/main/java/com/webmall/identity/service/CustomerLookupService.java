@@ -57,4 +57,23 @@ public class CustomerLookupService implements CustomerLookup {
     public void lockForOrdering(Long customerId) {
         customers.findForUpdate(customerId).orElseThrow(() -> new NotFoundException("Customer", customerId));
     }
+
+    private static final String OWN_COMPANY = "You cannot place an order with the company you work for.";
+
+    @Override
+    @Transactional(readOnly = true)
+    public void requireNotTeamOf(Long customerId, Long companyId) {
+        if (customerId != null && companyId != null && customers.teamMemberships(customerId, companyId) > 0) {
+            throw new BusinessRuleException(OWN_COMPANY);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void requireNotTeamOf(String email, Long companyId) {
+        if (email != null && !email.isBlank() && companyId != null
+                && customers.teamMembershipsByEmail(email.trim(), companyId) > 0) {
+            throw new BusinessRuleException(OWN_COMPANY);
+        }
+    }
 }
