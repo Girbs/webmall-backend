@@ -263,7 +263,7 @@ gains `properties`.
 | New backend classes | `PropertyManagementTests` 7, `PropertyMarketplaceTests` 6, `PropertyCustomerTests` 5, `PropertyRecommendationTests` 3, `PropertyInvitationTests` 3, `PropertyModerationTests` 1 |
 | PostgreSQL 16, fresh database, migrations V1 to V67 | **64 / 64 pass** for the new classes except moderation, plus `CustomerApiTests`, `IdentityModelTests`, `BranchAndUserApiTests` and `MarketplaceTests`. The full suite was not run on PostgreSQL. `PropertyModerationTests` pins an in-memory H2 URL like `PlatformDirectoryTests`, so it runs on H2 only. |
 | Merchant Portal | 124 / 124 pass (20 suites, 8 new tests); production build compiles |
-| Marketplace | 134 / 134 pass (12 suites, 6 new tests); production build compiles |
+| Marketplace | 137 / 137 pass (12 suites, 9 new tests); production build compiles |
 | Existing assertions changed | One: `IdentityModelTests` expects 30 permissions in the owner set (was 28). |
 
 Automated coverage of the acceptance list: 1 license gate, 2 several licenses on one company, 3 lifecycle, 4 form rules,
@@ -295,4 +295,9 @@ Resend or SES account.
 Visit scheduling and offers (a `property_offer` table referencing `property_inquiry`), a licence registry per agency
 and broker, saved searches with alerts, tile maps with clustering, document sharing with scanning, per-listing view
 counters for the dashboard and HTML email templates.
+
+**Note on "Schedule a visit".** The link on each property card opens the property page with the inquiry form ready
+(`/real-estate/{id}?visit=1`), titled *Schedule a visit* and pre-filled with a request for dates and times. It creates an
+ordinary inquiry, so the broker replies by email or telephone to agree a time. Nothing is booked, there is no calendar or
+availability model, and the page says so. A real booking flow is the first item above.
 
