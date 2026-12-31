@@ -194,6 +194,11 @@ order, payment, reservation or offer.
 * **Footer, mobile menu and the global search destinations:** Real Estate and *Saved and recommended properties*.
 * **Account:** a *Properties* tab with Saved, Recommended by brokers (company and broker named, dismissable) and My inquiries.
 * Property pages show Contact, Call, Save and Report. They show no bag, buy or checkout control.
+* **Real Estate landing page:** one listing of every published property, newest first, 24 per page, under the same search
+  row as the results page. Recent listings are not a section of their own: a card shows a **New** badge over the top-left
+  of its photograph (the Save heart stays top-right) for as long as `publishedAt` is within the last 14 days. The window
+  is the storefront build setting `REACT_APP_NEW_LISTING_DAYS`, and the badge is worked out in the browser each time the
+  card is drawn, so no field, job or migration is involved.
 * Terminology: `webmall-marchant/src/pages/realestate/terms.js` centralises the module vocabulary (Property, Prospect,
   Broker, Asking price, Property type, Property inquiry, Saved property) for the portal; the marketplace keeps its words in
   `PropertyCard.js`. Neither is chosen by company industry.
