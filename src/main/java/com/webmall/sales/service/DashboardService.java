@@ -115,7 +115,7 @@ public class DashboardService {
                 count(company, receptionScope, "Reception", "= DRAFT"),
                 count(company, scope(ctx, branch, STOCK_COUNT_VIEW), "StockCount", "= OPEN"),
                 catalog.visible() ? em.createQuery(
-                        "select count(p) from Product p where p.companyId = :company and p.status = ACTIVE", Long.class)
+                        "select count(p) from Product p where p.companyId = :company and p.status = ACTIVE and p.productType <> 'PROPERTY'", Long.class)
                         .setParameter("company", company).getSingleResult() : null,
                 ctx.isOwner() && orderScope.visible() ? registrations(company, orderScope, today.atStartOfDay(zone).toInstant(), now.toInstant()) : null,
                 recent(company, orderScope, payments, receptionScope),

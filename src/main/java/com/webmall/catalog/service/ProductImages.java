@@ -55,8 +55,16 @@ public class ProductImages {
     }
     private record Pending(String objectKey, String sourceType, int sourceSize, String replaceId) {}
 
+    private boolean isProperty(long product, long company) {
+        return db.sql("select count(*) from product where id=? and company_id=? and product_type='PROPERTY'")
+                .params(product,company).query(Integer.class).single() > 0;
+    }
+
+    // Properties are managed with the real estate permissions; every other product with the catalog ones.
     private CompanyContext check(long product, boolean edit) {
-        var ctx = access.requirePermission(edit ? Permission.PRODUCT_MANAGE : Permission.PRODUCT_VIEW);
+        boolean property = isProperty(product,CompanyContextHolder.require().companyId());
+        var ctx = access.requirePermission(property ? (edit ? Permission.PROPERTY_MANAGE : Permission.PROPERTY_VIEW)
+                : (edit ? Permission.PRODUCT_MANAGE : Permission.PRODUCT_VIEW));
         db.sql("select id from product where id=? and company_id=?" + (edit ? " for update" : ""))
                 .params(product,ctx.companyId()).query(Long.class).optional()
                 .orElseThrow(() -> new NotFoundException("Product",product));
@@ -145,8 +153,8 @@ public class ProductImages {
 
     public List<Photo> upload(long product, UUID grant, String type, InputStream stream) {
         String id = grant.toString();
-        var ctx = access.requirePermission(Permission.PRODUCT_MANAGE);
-        check(product,false);
+        var ctx = check(product,false);
+        access.requirePermission(isProperty(product,ctx.companyId()) ? Permission.PROPERTY_MANAGE : Permission.PRODUCT_MANAGE);
         var request = pending(product,id,ctx,false);
         if (!request.sourceType().equals(type)) throw changed();
         var image = processor.process(stream,type,request.sourceSize());

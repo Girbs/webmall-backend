@@ -48,7 +48,8 @@ public class ProductService implements ProductLookup {
     @Transactional(readOnly = true)
     public List<ProductView> list() {
         CompanyContext ctx = accessPolicy.requirePermission(Permission.PRODUCT_VIEW);
-        return products.findByCompanyIdOrderByNameAsc(ctx.companyId()).stream().filter(p -> !p.isInternalService()).map(ProductService::toView).toList();
+        return products.findByCompanyIdOrderByNameAsc(ctx.companyId()).stream()
+                .filter(p -> !p.isInternalService() && !"PROPERTY".equals(p.getProductType())).map(ProductService::toView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -217,7 +218,9 @@ public class ProductService implements ProductLookup {
     }
 
     private Product load(Long companyId, Long id) {
-        return products.findByIdAndCompanyId(id, companyId).filter(p -> !p.isInternalService()).orElseThrow(() -> new NotFoundException("Product", id));
+        return products.findByIdAndCompanyId(id, companyId)
+                .filter(p -> !p.isInternalService() && !"PROPERTY".equals(p.getProductType()))
+                .orElseThrow(() -> new NotFoundException("Product", id));
     }
 
     private void apply(Product product, ProductRequest request) {

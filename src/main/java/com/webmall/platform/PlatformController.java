@@ -51,6 +51,47 @@ public class PlatformController {
 
     private final PlatformRewards administrationOfRewards;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.webmall.realestate.PropertyModeration properties;
+
+    @GetMapping("/real-estate/overview")
+    public com.webmall.realestate.PropertyModeration.Overview propertyOverview(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return properties.overview();
+    }
+
+    @GetMapping("/real-estate/listings")
+    public List<com.webmall.realestate.PropertyModeration.Listing> propertyListings(HttpServletRequest request,
+            @RequestParam(defaultValue="") @jakarta.validation.constraints.Pattern(regexp="|DRAFT|PUBLISHED|ARCHIVED|SUSPENDED") String status,
+            @RequestParam(defaultValue="") @Size(max=100) String search) {
+        authenticatedOwner(request);
+        return properties.listings(status, search);
+    }
+
+    @GetMapping("/real-estate/reports")
+    public List<com.webmall.realestate.PropertyModeration.Report> propertyReports(HttpServletRequest request) {
+        authenticatedOwner(request);
+        return properties.reports();
+    }
+
+    @PostMapping(value="/real-estate/listings/{id}/suspend",consumes="application/json")
+    public void suspendProperty(HttpServletRequest request,@PathVariable long id) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        properties.suspend(authenticatedOwner(request).getId(), id, true);
+    }
+
+    @PostMapping(value="/real-estate/listings/{id}/restore",consumes="application/json")
+    public void restoreProperty(HttpServletRequest request,@PathVariable long id) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        properties.suspend(authenticatedOwner(request).getId(), id, false);
+    }
+
+    @PostMapping(value="/real-estate/listings/{id}/dismiss-reports",consumes="application/json")
+    public void dismissPropertyReports(HttpServletRequest request,@PathVariable long id) {
+        com.webmall.identity.security.MerchantSessions.checkTransport(request);
+        properties.dismissReports(authenticatedOwner(request).getId(), id);
+    }
+
     @PostMapping(value="/rewards/credit",consumes="application/json")
     public void credit(HttpServletRequest request,@Valid @RequestBody Rewards.Grant grant) {
         com.webmall.identity.security.MerchantSessions.checkTransport(request);

@@ -75,7 +75,7 @@ public class MarketplaceController {
             """ + SELLER_KEY + " as slug " + CATALOG;
 
     public record Seller(String slug, String merchant, String logoUrl, String tagline, String slogan, String description,
-                         String website, String country, String cities, String businessCategory, String brandColor, String bannerKey, boolean shopping, String publicEmail, String publicPhone, String whatsapp, String portfolioUrl, boolean serviceRequests, boolean scheduling, boolean verified) {}
+                         String website, String country, String cities, String businessCategory, String brandColor, String bannerKey, boolean shopping, String publicEmail, String publicPhone, String whatsapp, String portfolioUrl, boolean serviceRequests, boolean scheduling, boolean verified, boolean properties) {}
     public record Hours(String city,int day,boolean closed,java.time.LocalTime opens,java.time.LocalTime closes) {}
     @GetMapping("/sellers/{slug}/hours")
     public List<Hours> hours(@PathVariable String slug) {
@@ -140,6 +140,7 @@ public class MarketplaceController {
                 and exists(select 1 from branch b where b.company_id=c.id and b.status='ACTIVE')) as service_requests,
              (exists(select 1 from company_feature cf where cf.company_id=c.id and cf.code='SCHEDULING')
               and exists(select 1 from resource r where r.company_id=c.id and r.active)) as scheduling,c.verified,
+             """ + "(" + com.webmall.realestate.PropertyMarketplace.OFFERED + ") as properties," + """
              case when c.storefront_published then c.brand_color end as brand_color,
              case when c.storefront_published then c.banner_key end as banner_key,
              case when c.storefront_published then case when c.logo_key is not null then c.logo_key
@@ -201,7 +202,7 @@ public class MarketplaceController {
         if (logo != null && logo.startsWith("merchants/")) logo = storage.url(logo);
         return new Seller(s.slug(), s.merchant(), logo, s.tagline(), s.slogan(), s.description(), s.website(),
                 s.country(), s.cities(), s.businessCategory(), s.brandColor(), StorefrontBanner.identifier(s.bannerKey()),
-                s.shopping(), s.publicEmail(), s.publicPhone(), s.whatsapp(), s.portfolioUrl(),s.serviceRequests(),s.scheduling(),s.verified());
+                s.shopping(), s.publicEmail(), s.publicPhone(), s.whatsapp(), s.portfolioUrl(),s.serviceRequests(),s.scheduling(),s.verified(),s.properties());
     }
 
     @GetMapping("/sellers/{slug}/banner/{key}")

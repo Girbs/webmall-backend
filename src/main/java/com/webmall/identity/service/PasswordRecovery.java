@@ -70,7 +70,7 @@ public class PasswordRecovery {
 
     private void throttle(String key) { throttle(requests, key, 500, 5); }
 
-    void throttleCustomer(String key, int attempts) { throttle(shopperAttempts, key, 5000, attempts); }
+    public void throttleCustomer(String key, int attempts) { throttle(shopperAttempts, key, 5000, attempts); }
 
     private synchronized void throttle(Map<String, Integer> counters, String key, int capacity, int attempts) {
         if (!Instant.now().isBefore(window)) {
@@ -98,7 +98,7 @@ public class PasswordRecovery {
         if (victim != null) counters.remove(victim);
     }
 
-    boolean reserved(String email) { return platformEmail.equalsIgnoreCase(email); }
+    public boolean reserved(String email) { return platformEmail.equalsIgnoreCase(email); }
 
     public void request(String email) {
         if (!mail.enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
@@ -106,7 +106,7 @@ public class PasswordRecovery {
         enqueue(() -> issue(email));
     }
 
-    void enqueue(Runnable task) {
+    public void enqueue(Runnable task) {
         // Perform the lookup as well as delivery off the request thread to avoid exposing account existence.
         try {
             queue.execute(() -> {
@@ -122,7 +122,7 @@ public class PasswordRecovery {
         }
     }
 
-    String token() {
+    public String token() {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

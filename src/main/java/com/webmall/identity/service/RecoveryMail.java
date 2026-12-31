@@ -175,6 +175,27 @@ public class RecoveryMail implements com.webmall.identity.api.SellerMail {
                 + "\n" + origin + "/sales?order=" + orderId + "\n\nThis notification does not confirm payment.", "seller-order-" + orderId);
     }
 
+    public void propertyRecommendation(String email, String agency, String broker, String note, List<String> titles,
+                                       String token, boolean newcomer, long recommendation) {
+        if (!customerEnabled()) throw new IllegalStateException("Customer email unavailable");
+        var text = new StringBuilder(agency + " (" + broker + ") recommended properties for you on Webmall.\n\n");
+        if (note != null && !note.isBlank()) text.append("Message from the broker:\n").append(note).append("\n\n");
+        titles.stream().limit(10).forEach(title -> text.append("• ").append(title).append('\n'));
+        text.append(newcomer
+                ? "\nCreate your Webmall account with this email address to view them. The link works once and expires in 7 days:\n"
+                    + marketplace + "/real-estate/invitation#" + token
+                : "\nSign in to view your recommended properties:\n" + marketplace + "/account/properties?tab=recommended");
+        text.append("\n\nWebmall does not act as a real estate broker. You can stop these emails in your account preferences.");
+        send(email, "Properties recommended by " + agency, text.toString(), "property-recommendation-" + recommendation);
+    }
+
+    public void propertyInquiry(String email, String title, long inquiryId) {
+        if (!enabled() || email == null || email.isBlank()) throw new IllegalStateException("Seller notifications unavailable");
+        send(email, "New property inquiry · " + title,
+                "A customer asked about \"" + title + "\".\n\nOpen Inquiries in the Merchant Portal to reply:\n"
+                + origin + "/real-estate/inquiries?inquiry=" + inquiryId, "property-inquiry-" + inquiryId);
+    }
+
     private void send(String email, String subject, String text) {
         send(email, subject, text, null);
     }

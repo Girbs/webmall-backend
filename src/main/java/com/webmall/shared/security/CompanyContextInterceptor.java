@@ -50,6 +50,7 @@ public class CompanyContextInterceptor implements HandlerInterceptor {
                     features.contains("INVENTORY");
             case SHIPMENT_VIEW, SHIPMENT_MANAGE -> features.contains("DELIVERY");
             case PAYMENT_VIEW, PAYMENT_MANAGE -> features.contains("FINANCE");
+            case PROPERTY_VIEW, PROPERTY_MANAGE -> features.contains("REALESTATE");
             default -> true;
         };
         var branches = new java.util.HashMap<Long, CompanyContext.BranchAccess>();

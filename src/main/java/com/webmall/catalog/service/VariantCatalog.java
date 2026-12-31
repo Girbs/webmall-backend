@@ -36,7 +36,7 @@ public class VariantCatalog {
     private record Choice(long variantId,long valueId,String name,String label) {}
 
     private Header header(long id, long company, boolean lock) {
-        return db.sql("select variant_version as version,tracking,varied from product where id=? and company_id=? and not internal_service"
+        return db.sql("select variant_version as version,tracking,varied from product where id=? and company_id=? and not internal_service and product_type<>'PROPERTY'"
                 + (lock ? " for update" : "")).params(id,company).query(Header.class).optional()
                 .orElseThrow(() -> new NotFoundException("Product",id));
     }

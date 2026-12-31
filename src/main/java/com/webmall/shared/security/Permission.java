@@ -23,6 +23,8 @@ public enum Permission {
     STOCK_COUNT_VIEW, STOCK_COUNT_MANAGE, STOCK_ADJUSTMENT_MANAGE,
     // Sales (what customers ordered from the company)
     ORDER_VIEW, ORDER_MANAGE, SHIPMENT_VIEW, SHIPMENT_MANAGE, PAYMENT_VIEW, PAYMENT_MANAGE,
+    // Real estate
+    PROPERTY_VIEW, PROPERTY_MANAGE,
     // Customer (granted by the STANDARD_CUSTOMER set, never to a merchant role)
     ORDER_PLACE;
 
