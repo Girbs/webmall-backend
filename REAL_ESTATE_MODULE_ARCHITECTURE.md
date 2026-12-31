@@ -296,8 +296,8 @@ Visit scheduling and offers (a `property_offer` table referencing `property_inqu
 and broker, saved searches with alerts, tile maps with clustering, document sharing with scanning, per-listing view
 counters for the dashboard and HTML email templates.
 
-**Note on "Schedule a visit".** The link on each property card opens the property page with the inquiry form ready
-(`/real-estate/{id}?visit=1`), titled *Schedule a visit* and pre-filled with a request for dates and times. It creates an
-ordinary inquiry, so the broker replies by email or telephone to agree a time. Nothing is booked, there is no calendar or
-availability model, and the page says so. A real booking flow is the first item above.
+**Note on visits.** Property cards and pages deliberately have no "Schedule a visit" action: there is no calendar or
+availability model, so such a button would promise something the module cannot do. Customers contact the broker with
+**Request information** (an ordinary inquiry) or **Call broker**, and agree a viewing outside Webmall. A real booking
+flow is the first item above.
 
